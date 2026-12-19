@@ -6,11 +6,12 @@
 //!
 //! The window is drawn once by Slint's software renderer at 1920x1080,
 //! with made-up channels (never real ones, nothing reaches Twitch), and
-//! written as a PNG. `--page` is `live`, `games`, `follows`, `search`,
-//! `channel` or `game`; `--focus rail` leaves the focus on the rail.
+//! written as a PNG. `--page` is `home`, `home-empty`, `live`, `games`,
+//! `search`, `channel` or `game`; `--focus buttons` or `--focus grid`
+//! moves the focus there from where a page starts.
 
 use crate::twitch::{Channel, ChannelPage, Game, Stream, Video};
-use crate::{App, Content, Place, Section, TwitchWindow};
+use crate::{App, Content, Place, TwitchWindow};
 use slint::platform::software_renderer::{MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType};
 use slint::platform::{Platform, WindowAdapter};
 use slint::{ComponentHandle, PhysicalSize, PlatformError, Rgba8Pixel, SharedPixelBuffer};
@@ -31,7 +32,7 @@ pub fn args() -> Option<Run> {
         return None;
     }
     let value = |name: &str, default: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned().unwrap_or_else(|| default.to_string());
-    Some(Run { page: value("--page", "live"), shot: value("--shot", "shot.png"), focus: value("--focus", "grid") })
+    Some(Run { page: value("--page", "home"), shot: value("--shot", "shot.png"), focus: value("--focus", "") })
 }
 
 thread_local! {
@@ -163,49 +164,57 @@ fn channel(app: &mut App) -> ChannelPage {
 
 /// Put the asked page on screen, with made-up content.
 pub fn stage(app: &mut App, run: &Run) {
-    let (section, place) = match run.page.as_str() {
-        "games" => (1, None),
-        "follows" => (2, None),
-        "search" => (3, None),
-        "channel" => (0, Some(Place::Channel { login: "lumen".into() })),
-        "game" => (1, Some(Place::Game { name: "Celeste".into(), display: "Celeste".into() })),
-        _ => (0, None),
-    };
-    app.go_to_section(section);
-    let content = match crate::SECTIONS[section] {
-        Section::Live => Content::Streams(streams(app)),
-        Section::Games => Content::Games(games(app)),
-        Section::Follows => {
-            let mut c: Vec<Channel> = streams(app)
-                .into_iter()
-                .take(3)
-                .map(|s| Channel { login: s.login.clone(), name: s.name.clone(), live: Some(s), ..Default::default() })
-                .collect();
-            for (i, n) in ["Zephyr", "Brume"].iter().enumerate() {
-                let a = format!("demo://avatar/{i}");
-                picture(app, &a, crate::AVATAR, i as u8 + 3);
-                c.push(Channel { login: n.to_lowercase(), name: n.to_string(), avatar: a, followers: 8_400, ..Default::default() });
+    app.go_home();
+    let home = if run.page == "home-empty" {
+        Vec::new()
+    } else {
+        let mut c: Vec<Channel> = streams(app)
+            .into_iter()
+            .take(3)
+            .enumerate()
+            .map(|(i, s)| {
+                let a = format!("demo://avatar/live/{i}");
+                picture(app, &a, crate::AVATAR, i as u8 + 1);
+                Channel { login: s.login.clone(), name: s.name.clone(), avatar: a, live: Some(s), ..Default::default() }
+            })
+            .collect();
+        for (i, n) in ["Brume", "Zephyr"].iter().enumerate() {
+            let a = format!("demo://avatar/{i}");
+            if i == 0 {
+                picture(app, &a, crate::AVATAR, i as u8 + 4);
             }
-            Content::Channels(c)
+            c.push(Channel { login: n.to_lowercase(), name: n.to_string(), avatar: a, followers: 8_400, ..Default::default() });
         }
-        Section::Search => {
-            app.query = "lumen".into();
-            Content::Channels(vec![channel(app).channel])
-        }
+        c
     };
     let serial = app.top().serial;
-    app.loaded(serial, content);
+    app.loaded(serial, Content::Channels(home));
+    let place = match run.page.as_str() {
+        "live" => Some(Place::Live),
+        "games" => Some(Place::Games),
+        "search" => Some(Place::Search),
+        "channel" => Some(Place::Channel { login: "lumen".into() }),
+        "game" => Some(Place::Game { name: "Celeste".into(), display: "Celeste".into() }),
+        _ => None,
+    };
     if let Some(place) = place {
+        if place == Place::Search {
+            app.query = "lumen".into();
+        }
         app.push(place);
         let content = match &app.top().place {
-            Place::Channel { .. } => Content::Channel(channel(app)),
-            _ => Content::Streams(streams(app)),
+            Place::Live | Place::Game { .. } => Content::Streams(streams(app)),
+            Place::Games => Content::Games(games(app)),
+            Place::Search => Content::Channels(vec![channel(app).channel]),
+            _ => Content::Channel(channel(app)),
         };
         let serial = app.top().serial;
         app.loaded(serial, content);
     }
-    if run.focus != "rail" && app.stack.len() == 1 {
-        app.action("right");
+    match run.focus.as_str() {
+        "buttons" => app.action(if app.top().place == Place::Home { "down" } else { "up" }),
+        "grid" if !matches!(app.top().place, Place::Home) => app.action("down"),
+        _ => {}
     }
     app.show();
 }

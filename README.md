@@ -2,7 +2,7 @@
 
 **Regarder Twitch sur une box [Matte](https://github.com/RichardDorian/Matte) : les lives, les catégories, tes chaînes suivies et leurs vidéos, lus avec le lecteur du système.**
 
-![En direct : les chaînes les plus regardées, en grille](docs/screenshots/live.png)
+![L'accueil : tes chaînes en grands cercles, celles en direct cerclées de rouge, et Lives populaires, Catégories, Rechercher en dessous](docs/screenshots/home.png)
 
 > [!WARNING]
 > Première version, pas encore essayée sur une vraie box ni contre le vrai Twitch :
@@ -12,15 +12,20 @@
 
 | | |
 |---|---|
-| ![Une chaîne en direct : Regarder le live, Suivre, et ses vidéos récentes](docs/screenshots/channel.png) | ![Les catégories, en jaquettes](docs/screenshots/games.png) |
-| La page d'une chaîne : son live, Suivre, ses vidéos | Les catégories les plus regardées |
-| ![Chaînes suivies : celles en direct d'abord](docs/screenshots/follows.png) | ![Recherche d'une chaîne](docs/screenshots/search.png) |
-| Tes chaînes suivies, celles en direct d'abord | Rechercher une chaîne avec le clavier du système |
+| ![Une chaîne en direct : son image, son nom, Regarder le live, Suivre, et ses vidéos récentes](docs/screenshots/channel.png) | ![Les lives les plus regardés, en grille](docs/screenshots/live.png) |
+| La page d'une chaîne : son live, Suivre, ses vidéos | Les lives les plus regardés |
+| ![Les catégories, en jaquettes](docs/screenshots/games.png) | ![Recherche d'une chaîne](docs/screenshots/search.png) |
+| Les catégories les plus regardées | Rechercher une chaîne avec le clavier du système |
 
-- **En direct** : les chaînes les plus regardées en ce moment.
+L'interface reprend l'esprit de l'écran « Qui regarde ? » de l'appli Jellyfin : une lumière
+douce venue du haut, un grand titre, de grands cercles et des boutons en pilule.
+
+- **L'accueil** : les chaînes que tu suis en grands cercles (cerclées de rouge quand elles
+  sont en direct, celles-là d'abord), « Ajouter une chaîne », puis trois boutons :
+  Lives populaires, Catégories, Rechercher. Les chaînes suivies sont gardées sur la box,
+  sans compte Twitch.
+- **Lives populaires** : les chaînes les plus regardées en ce moment.
 - **Catégories** : les jeux et catégories les plus regardés, puis leurs lives.
-- **Chaînes suivies** : les chaînes que tu suis, gardées sur la box (pas de compte
-  Twitch à connecter), celles en direct en premier.
 - **Rechercher** : une chaîne par son nom, ou son adresse twitch.tv.
 - **La page d'une chaîne** : Regarder le live, Suivre, et ses vidéos récentes à revoir.
 
@@ -31,10 +36,10 @@ ses commandes et son panneau Infos.
 
 | Touche | Ce qu'elle fait |
 |---|---|
-| Flèches | Se déplacer ; Gauche revient aux sections |
+| Flèches | Se déplacer |
 | OK | Ouvrir une chaîne, une catégorie ; appuyer sur un bouton |
 | Lecture | Sur un live : le regarder tout de suite, sans ouvrir la chaîne |
-| Retour | Page précédente ; sur les sections, quitte l'appli |
+| Retour | Page précédente ; sur l'accueil, quitte l'appli |
 
 Un lien `twitch:<chaîne>` ou `twitch://channel/<chaîne>` ouvre directement la page de la chaîne.
 
@@ -60,10 +65,10 @@ Jellyfin).
 
 ```sh
 cargo test
-cargo run -- --headless --page live --shot shots/live.png   # captures, sans box
+cargo run -- --headless --page home --shot shots/home.png   # captures, sans box
 ```
 
-`--page` peut valoir `live`, `games`, `follows`, `search`, `channel` ou `game`.
+`--page` peut valoir `home`, `home-empty`, `live`, `games`, `search`, `channel` ou `game`.
 
 Pour la box, liée statiquement (voir `docs/apps/oci-publishing.md` dans Matte) :
 
