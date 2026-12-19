@@ -30,8 +30,9 @@ défilent en dessous.
 - **Lives populaires** : le top du moment, puis une rangée par catégorie parmi les plus regardées.
 - **Catégories** : les jeux et catégories les plus regardés ; une catégorie montre ses lives,
   les plus regardés puis ceux à découvrir.
-- **Rechercher** : une chaîne par son nom, ou son adresse twitch.tv ; les chaînes en direct
-  d'abord.
+- **Rechercher** : une barre de recherche en haut à droite de chaque page (flèche du haut),
+  et une grande barre sur la page Rechercher. OK ouvre le clavier de Matte ; on cherche une
+  chaîne par son nom ou son adresse twitch.tv, et les chaînes en direct viennent d'abord.
 - **La page d'une chaîne** : Regarder le live, Suivre, et ses vidéos récentes à revoir.
 
 Les lives et les vidéos passent par le lecteur de Matte (HLS, H.264), avec son écran,
@@ -74,7 +75,7 @@ cargo run -- --headless --page home --shot shots/home.png   # captures, sans box
 ```
 
 `--page` peut valoir `home`, `home-empty`, `live`, `games`, `game`, `search`, `channel` ou
-`channel-offline` ; `--keys down,right` appuie d'abord sur ces touches.
+`channel-offline`, `search-empty` ; `--keys down,right` appuie d'abord sur ces touches.
 
 Pour la box, liée statiquement (voir `docs/apps/oci-publishing.md` dans Matte) :
 

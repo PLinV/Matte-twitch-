@@ -7,7 +7,7 @@
 //! The window is drawn once by Slint's software renderer at 1920x1080,
 //! with made-up channels (never real ones, nothing reaches Twitch), and
 //! written as a PNG. `--page` is `home`, `home-empty`, `live`, `games`,
-//! `game`, `search`, `channel` or `channel-offline`; `--keys down,right`
+//! `game`, `search`, `search-empty`, `channel` or `channel-offline`; `--keys down,right`
 //! presses those keys first.
 
 use crate::twitch::{Channel, ChannelPage, Game, Stream, Video};
@@ -202,16 +202,23 @@ pub fn stage(app: &mut App, run: &Run) {
     let place = match run.page.as_str() {
         "live" => Some(Place::Live),
         "games" => Some(Place::Games),
-        "search" => Some(Place::Search),
+        "search" | "search-empty" => Some(Place::Search),
         "channel" | "channel-offline" => Some(Place::Channel { login: "lumen".into() }),
         "game" => Some(Place::Game { name: "Celeste".into(), display: "Celeste".into() }),
         _ => None,
     };
     if let Some(place) = place {
-        if place == Place::Search {
+        if run.page == "search" {
             app.query = "lu".into();
         }
         app.push(place);
+        if run.page == "search-empty" {
+            for step in run.focus.split(',').filter(|s| !s.is_empty()) {
+                app.action(step);
+            }
+            app.show();
+            return;
+        }
         let lives = |s: Vec<Stream>| s.into_iter().map(Item::Live).collect::<Vec<_>>();
         let content = match &app.top().place {
             Place::Live => Content::Rows(vec![

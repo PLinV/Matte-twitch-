@@ -93,6 +93,8 @@ pub enum Content {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Zone {
+    /// The search field: top right, or the search page's own.
+    Search,
     Buttons,
     /// The cards; Home's circles.
     Rows,
@@ -124,9 +126,8 @@ enum Target {
     Watch(Stream),
     Follow(String),
     Open(Place),
-    /// Home's "Add a channel": Search, with the keyboard up.
+    /// Home's "Add a channel" and "Search": Search, with the keyboard up.
     Add,
-    Search,
 }
 
 pub struct App {
@@ -480,7 +481,7 @@ impl App {
             (Place::Home, _) => vec![
                 (b("Lives populaires", &tv, false), Target::Open(Place::Live)),
                 (b("Catégories", &grid, false), Target::Open(Place::Games)),
-                (b("Rechercher", &search, false), Target::Open(Place::Search)),
+                (b("Rechercher", &search, false), Target::Add),
             ],
             (Place::Channel { login }, Content::Channel(p)) => {
                 let mut out = Vec::new();
@@ -490,10 +491,6 @@ impl App {
                 let followed = self.follows.contains(login);
                 out.push((if followed { b("Suivie", &check, false) } else { b("Suivre", &star, false) }, Target::Follow(login.clone())));
                 out
-            }
-            (Place::Search, _) => {
-                let label = if self.query.is_empty() { "Écrire le nom d'une chaîne".to_string() } else { format!("« {} »", self.query) };
-                vec![(b(&label, &search, false), Target::Search)]
             }
             _ => Vec::new(),
         }
@@ -525,9 +522,12 @@ impl App {
     fn focus_first(&mut self) {
         let (b, r, home) = (self.buttons().len(), self.rows().len(), self.on_home());
         let page = self.top_mut();
-        page.zone = if home || b == 0 || matches!(page.place, Place::Search) && r > 0 { Zone::Rows } else { Zone::Buttons };
+        page.zone = if home || b == 0 { Zone::Rows } else { Zone::Buttons };
         if page.zone == Zone::Rows && r == 0 && b > 0 {
             page.zone = Zone::Buttons;
+        }
+        if page.place == Place::Search && r == 0 {
+            page.zone = Zone::Search;
         }
         page.button = 0;
         page.row = 0;
@@ -544,9 +544,11 @@ impl App {
         }
         page.button = page.button.min(b.saturating_sub(1));
         page.row = page.row.min(lens.len().saturating_sub(1));
+        let home = page.place == Place::Home;
         match page.zone {
             Zone::Buttons if b == 0 && !lens.is_empty() => page.zone = Zone::Rows,
             Zone::Rows if lens.is_empty() && b > 0 => page.zone = Zone::Buttons,
+            Zone::Search if home => page.zone = Zone::Rows,
             _ => {}
         }
     }
@@ -559,6 +561,18 @@ impl App {
         let page = self.top_mut();
         let row_len = lens.get(page.row).copied().unwrap_or(0);
         match (page.zone, name) {
+            (Zone::Search, "down") => {
+                if b > 0 {
+                    page.zone = Zone::Buttons;
+                } else if !lens.is_empty() {
+                    (page.zone, page.row) = (Zone::Rows, 0);
+                }
+            }
+            (Zone::Search, "ok") => {
+                self.keyboard();
+                return;
+            }
+            (Zone::Buttons, "up") if !home => page.zone = Zone::Search,
             (Zone::Buttons, "left") => page.button = page.button.saturating_sub(1),
             (Zone::Buttons, "right") => page.button = (page.button + 1).min(b.saturating_sub(1)),
             (Zone::Buttons, "up") if home && !lens.is_empty() => page.zone = Zone::Rows,
@@ -595,6 +609,8 @@ impl App {
                     page.row -= 1;
                 } else if !home && b > 0 {
                     page.zone = Zone::Buttons;
+                } else if !home {
+                    page.zone = Zone::Search;
                 }
             }
             (Zone::Rows, "ok") => {
@@ -649,7 +665,6 @@ impl App {
                 self.push(Place::Search);
                 self.keyboard();
             }
-            Target::Search => self.keyboard(),
         }
     }
 
@@ -679,9 +694,10 @@ impl App {
         if self.top().place != Place::Search {
             self.push(Place::Search);
         }
-        self.top_mut().content = Content::Loading;
+        let page = self.top_mut();
+        (page.content, page.zone, page.row) = (Content::Loading, Zone::Search, 0);
+        page.cols.clear();
         self.load();
-        self.top_mut().zone = Zone::Buttons;
         self.show();
     }
 
@@ -803,7 +819,7 @@ impl App {
         let (title, kicker) = match &page.place {
             Place::Live => ("Lives populaires", "Les chaînes les plus regardées en ce moment"),
             Place::Games => ("Catégories", "Les jeux et catégories les plus regardés"),
-            Place::Search => ("Rechercher", "Trouve une chaîne par son nom"),
+            Place::Search => ("", ""),
             Place::Game { display, .. } => (display.as_str(), "Les chaînes en direct dans cette catégorie"),
             Place::Channel { login } => (login.as_str(), ""),
             Place::Home => ("", ""),
@@ -842,7 +858,10 @@ impl App {
         let page = self.top().clone();
         let home = page.place == Place::Home;
         ui.set_home(home);
+        ui.set_search_page(page.place == Place::Search);
+        ui.set_query(self.query.as_str().into());
         ui.set_zone(match page.zone {
+            Zone::Search => 0,
             Zone::Buttons => 1,
             Zone::Rows => 2,
         });
@@ -869,7 +888,7 @@ impl App {
         let (busy, message, error) = match &page.content {
             Content::Loading => (true, String::new(), false),
             Content::Failed(why) => (false, why.clone(), true),
-            Content::Nothing => (false, "Appuie sur OK pour écrire le nom d'une chaîne.".into(), false),
+            Content::Nothing => (false, "Écris le nom d'une chaîne, ou son adresse twitch.tv : les chaînes en direct viennent en premier.".into(), false),
             Content::Rows(r) if r.iter().all(|r| r.items.is_empty()) => match page.place {
                 Place::Search => (false, format!("Aucune chaîne trouvée pour « {} ».", self.query), false),
                 _ => (false, "Personne n'est en direct ici en ce moment.".into(), false),

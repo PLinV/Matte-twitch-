@@ -256,6 +256,60 @@ export global Layout {
     out property <length> backdrop-h: 810px;
 }
 
+// A search field. Matte types with its system keyboard: OK opens it, and
+// what was typed comes back here.
+component SearchBar {
+    in property <string> text;
+    in property <string> placeholder;
+    in property <bool> focused;
+    in property <bool> big;
+    height: root.big ? 84px : 60px;
+    Rectangle {
+        border-radius: root.height / 2;
+        background: root.focused ? Theme.surface-3 : Theme.surface-2.with-alpha(0.85);
+        border-width: root.focused ? 4px : 2px;
+        border-color: root.focused ? Theme.focus : Theme.line;
+        drop-shadow-offset-y: root.focused ? Theme.shadow-1-y : 0;
+        drop-shadow-blur: root.focused ? Theme.shadow-1-blur : 0;
+        drop-shadow-color: root.focused ? Theme.shadow-1 : transparent;
+    }
+    HorizontalLayout {
+        padding-left: root.big ? 32px : 22px;
+        padding-right: root.big ? 32px : 22px;
+        spacing: root.big ? 20px : 14px;
+        Icon {
+            y: (parent.height - self.height) / 2;
+            data: Icons.search;
+            size: root.big ? 34px : 26px;
+            color: root.focused ? Theme.text : Theme.text-2;
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.text != "" ? root.text : root.placeholder;
+            overflow: elide;
+            color: root.text != "" ? Theme.text : Theme.text-3;
+            font-family: Theme.ui-font;
+            font-size: root.big ? 32px : 22px;
+            font-weight: root.text != "" ? 600 : 500;
+            vertical-alignment: center;
+        }
+        if root.focused: Rectangle {
+            y: (parent.height - self.height) / 2;
+            width: ok-text.preferred-width + 24px;
+            height: root.big ? 40px : 32px;
+            border-radius: self.height / 2;
+            background: Theme.focus;
+            ok-text := Text {
+                text: root.text != "" ? "OK : modifier" : "OK : écrire";
+                color: Theme.ground;
+                font-size: root.big ? 19px : 16px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
 // A card in a row: its picture, its name under it. What it is in full
 // shows in the hero above while it has the focus.
 component RowCard {
@@ -420,7 +474,10 @@ component Browse {
     // Buttons, rows, focus.
     in property <[PageButton]> buttons;
     in property <[Shelf]> shelves;
-    in property <int> zone; // 1 buttons, 2 rows
+    in property <int> zone; // 0 the search field, 1 buttons, 2 rows
+    // The search page: its field big at the top, the hero under it.
+    in property <bool> search-page;
+    in property <string> query;
     in property <int> button-index;
     in property <int> row-index;
     in property <bool> busy;
@@ -510,12 +567,32 @@ component Browse {
         }
     }
 
+    // Search, from anywhere: top right (Up to reach it). On the search
+    // page, the field itself, big.
+    if !root.search-page: SearchBar {
+        x: 1920px - Theme.margin-x - self.width;
+        y: Theme.margin-y - 13px;
+        width: root.zone == 0 ? 560px : 400px;
+        placeholder: "Rechercher une chaîne";
+        focused: root.zone == 0;
+        animate width { duration: Theme.focus-move; easing: Theme.ease; }
+    }
+    if root.search-page: SearchBar {
+        x: Theme.margin-x;
+        y: 120px;
+        width: 1100px;
+        big: true;
+        text: root.query;
+        placeholder: "Rechercher une chaîne sur Twitch";
+        focused: root.zone == 0;
+    }
+
     // The hero.
     Entrance {
         x: Theme.margin-x;
-        y: 130px;
+        y: root.search-page ? 240px : 130px;
         width: root.has-poster ? 1920px - 2 * Theme.margin-x - 360px : 1000px;
-        height: root.buttons.length > 0 ? 350px : 440px;
+        height: root.search-page ? 330px : root.buttons.length > 0 ? 350px : 440px;
         key: root.title;
         VerticalLayout {
             spacing: 14px;
@@ -547,7 +624,7 @@ component Browse {
             Text {
                 text: root.title;
                 wrap: word-wrap;
-                max-height: 136px;
+                max-height: root.search-page ? 68px : 136px;
                 overflow: elide;
                 color: Theme.text;
                 font-family: Theme.display-font;
@@ -638,7 +715,8 @@ export component TwitchWindow inherits Window {
     in property <bool> reduce-motion;
     // Home (the picker) or a browsing page.
     in property <bool> home;
-    // Where the focus is: 1 the buttons, 2 the cards (Home: the circles).
+    // Where the focus is: 0 the search field, 1 the buttons, 2 the cards
+    // (Home: the circles).
     in property <int> zone;
     in property <int> button-index;
     in property <int> grid-index; // Home's circle
@@ -656,6 +734,8 @@ export component TwitchWindow inherits Window {
     in property <[Card]> cards;
     // A browsing page.
     in property <string> page-title;
+    in property <bool> search-page;
+    in property <string> query;
     in property <[Shelf]> shelves;
     in property <bool> hero-kicker-live;
     in property <string> hero-kicker;
@@ -758,6 +838,8 @@ export component TwitchWindow inherits Window {
         height: root.height;
         page-title: root.page-title;
         page-key: root.page-key;
+        search-page: root.search-page;
+        query: root.query;
         kicker-live: root.hero-kicker-live;
         kicker: root.hero-kicker;
         title: root.hero-title;
