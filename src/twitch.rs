@@ -186,6 +186,12 @@ pub fn parse_video(v: &Value) -> Option<Video> {
     })
 }
 
+/// A thumbnail at the size of a full-screen backdrop: Twitch's preview
+/// and video pictures carry their size in their address.
+pub fn large(url: &str) -> String {
+    url.replace("640x360", "1280x720").replace(&format!("{}x{}", BOX_ART.0, BOX_ART.1), "570x760")
+}
+
 fn or(a: String, b: &str) -> String {
     if a.is_empty() {
         b.to_string()
@@ -233,30 +239,30 @@ impl Twitch {
     }
 
     /// The live channels with the most viewers.
-    pub fn top_streams(&self) -> Result<Vec<Stream>, Error> {
+    pub fn top_streams(&self, first: usize) -> Result<Vec<Stream>, Error> {
         let q = format!("query($first: Int!) {{ streams(first: $first, options: {{ sort: VIEWER_COUNT }}) {{ edges {{ node {{ {} }} }} }} }}", stream_fields());
-        let d = self.query(&q, json!({ "first": PAGE }))?;
+        let d = self.query(&q, json!({ "first": first }))?;
         Ok(nodes(&d["streams"]).filter_map(parse_stream).collect())
     }
 
     /// The categories with the most viewers.
-    pub fn top_games(&self) -> Result<Vec<Game>, Error> {
+    pub fn top_games(&self, first: usize) -> Result<Vec<Game>, Error> {
         let q = format!(
             "query($first: Int!) {{ games(first: $first, options: {{ sort: VIEWER_COUNT }}) {{ edges {{ node {{ name displayName viewersCount boxArtURL(width: {w}, height: {h}) }} }} }} }}",
             w = BOX_ART.0,
             h = BOX_ART.1
         );
-        let d = self.query(&q, json!({ "first": PAGE * 2 }))?;
+        let d = self.query(&q, json!({ "first": first }))?;
         Ok(nodes(&d["games"]).filter_map(parse_game).collect())
     }
 
     /// A category's live channels, the most watched first.
-    pub fn game_streams(&self, name: &str) -> Result<Vec<Stream>, Error> {
+    pub fn game_streams(&self, name: &str, first: usize) -> Result<Vec<Stream>, Error> {
         let q = format!(
             "query($name: String!, $first: Int!) {{ game(name: $name) {{ streams(first: $first, options: {{ sort: VIEWER_COUNT }}) {{ edges {{ node {{ {} }} }} }} }} }}",
             stream_fields()
         );
-        let d = self.query(&q, json!({ "name": name, "first": PAGE }))?;
+        let d = self.query(&q, json!({ "name": name, "first": first }))?;
         Ok(nodes(&d["game"]["streams"]).filter_map(parse_stream).collect())
     }
 
@@ -401,6 +407,12 @@ mod tests {
         let on = parse_channel(&json!({ "login": "a", "stream": { "title": "t", "viewersCount": 3 } })).unwrap();
         assert_eq!(on.name, "a");
         assert_eq!(on.live.unwrap().viewers, 3);
+    }
+
+    #[test]
+    fn backdrops_are_asked_larger() {
+        assert_eq!(large("https://x/live_user_a-640x360.jpg"), "https://x/live_user_a-1280x720.jpg");
+        assert_eq!(large("https://x/art/509658-285x380.jpg"), "https://x/art/509658-570x760.jpg");
     }
 
     #[test]

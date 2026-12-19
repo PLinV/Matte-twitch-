@@ -12,21 +12,26 @@
 
 | | |
 |---|---|
-| ![Une chaîne en direct : son image, son nom, Regarder le live, Suivre, et ses vidéos récentes](docs/screenshots/channel.png) | ![Les lives les plus regardés, en grille](docs/screenshots/live.png) |
-| La page d'une chaîne : son live, Suivre, ses vidéos | Les lives les plus regardés |
-| ![Les catégories, en jaquettes](docs/screenshots/games.png) | ![Recherche d'une chaîne](docs/screenshots/search.png) |
-| Les catégories les plus regardées | Rechercher une chaîne avec le clavier du système |
+| ![Lives populaires : le live sélectionné en grand avec son image, les rangées de lives en dessous](docs/screenshots/live.png) | ![La page d'une chaîne en direct : son live en grand, Regarder le live, Suivre, ses vidéos](docs/screenshots/channel.png) |
+| Lives populaires : le live sélectionné en grand, des rangées par catégorie | La page d'une chaîne : son live, Suivre, ses vidéos |
+| ![Les catégories : la jaquette de la catégorie sélectionnée, les rangées de jaquettes](docs/screenshots/games.png) | ![Une rangée plus bas : le bandeau suit la sélection](docs/screenshots/live-row.png) |
+| Les catégories | Le bandeau suit la sélection, rangée après rangée |
 
-L'interface reprend l'esprit de l'écran « Qui regarde ? » de l'appli Jellyfin : une lumière
-douce venue du haut, un grand titre, de grands cercles et des boutons en pilule.
+L'accueil reprend l'esprit de l'écran « Qui regarde ? » de l'appli Jellyfin : une lumière
+douce venue du haut, un grand titre, de grands cercles et des boutons en pilule. Les autres
+pages se parcourent comme une appli de streaming : ce qui est sélectionné s'affiche en grand
+en haut (son image en fond, son titre, sa chaîne, ses spectateurs) et des rangées de cartes
+défilent en dessous.
 
 - **L'accueil** : les chaînes que tu suis en grands cercles (cerclées de rouge quand elles
   sont en direct, celles-là d'abord), « Ajouter une chaîne », puis trois boutons :
   Lives populaires, Catégories, Rechercher. Les chaînes suivies sont gardées sur la box,
   sans compte Twitch.
-- **Lives populaires** : les chaînes les plus regardées en ce moment.
-- **Catégories** : les jeux et catégories les plus regardés, puis leurs lives.
-- **Rechercher** : une chaîne par son nom, ou son adresse twitch.tv.
+- **Lives populaires** : le top du moment, puis une rangée par catégorie parmi les plus regardées.
+- **Catégories** : les jeux et catégories les plus regardés ; une catégorie montre ses lives,
+  les plus regardés puis ceux à découvrir.
+- **Rechercher** : une chaîne par son nom, ou son adresse twitch.tv ; les chaînes en direct
+  d'abord.
 - **La page d'une chaîne** : Regarder le live, Suivre, et ses vidéos récentes à revoir.
 
 Les lives et les vidéos passent par le lecteur de Matte (HLS, H.264), avec son écran,
@@ -36,7 +41,7 @@ ses commandes et son panneau Infos.
 
 | Touche | Ce qu'elle fait |
 |---|---|
-| Flèches | Se déplacer |
+| Flèches | Se déplacer dans une rangée, passer d'une rangée à l'autre |
 | OK | Ouvrir une chaîne, une catégorie ; appuyer sur un bouton |
 | Lecture | Sur un live : le regarder tout de suite, sans ouvrir la chaîne |
 | Retour | Page précédente ; sur l'accueil, quitte l'appli |
@@ -68,7 +73,8 @@ cargo test
 cargo run -- --headless --page home --shot shots/home.png   # captures, sans box
 ```
 
-`--page` peut valoir `home`, `home-empty`, `live`, `games`, `search`, `channel` ou `game`.
+`--page` peut valoir `home`, `home-empty`, `live`, `games`, `game`, `search`, `channel` ou
+`channel-offline` ; `--keys down,right` appuie d'abord sur ces touches.
 
 Pour la box, liée statiquement (voir `docs/apps/oci-publishing.md` dans Matte) :
 
