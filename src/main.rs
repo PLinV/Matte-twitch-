@@ -31,6 +31,12 @@ slint::include_modules!();
 const DATA: &str = "/data";
 /// Where the chosen quality is kept, in `DATA`.
 const QUALITY_FILE: &str = "quality";
+/// Where each video was left, in `DATA`: "id milliseconds" lines.
+const POSITIONS_FILE: &str = "positions";
+/// So many videos are remembered, the last watched.
+const POSITIONS_KEPT: usize = 200;
+/// A video left this close to its start or its end starts from its start.
+const RESUME_MARGIN_MS: i64 = 30_000;
 /// On-screen sizes, in logical pixels, of what pictures are made for
 /// (ui/main.slint's `Layout` and `Circle`).
 pub const WIDE_PICTURE: (u32, u32) = (384, 216);
@@ -142,6 +148,12 @@ pub struct App {
     quality: Quality,
     /// A live or a video is being asked for: another press does nothing.
     starting: bool,
+    /// Where videos were left (id, ms), the last watched last.
+    positions: Vec<(String, i64)>,
+    /// The video playing: its id and the address the player was given.
+    playing: Option<(String, String)>,
+    /// When `positions` was last written.
+    positions_saved: std::time::Instant,
     pictures: Pictures,
     stack: Vec<Page>,
     query: String,
@@ -209,10 +221,16 @@ fn main() {
         twitch: Twitch::default(),
         follows,
         quality: match &headless {
-            Some(_) => Quality::Source,
+            Some(_) => Quality::Auto,
             None => load_quality(std::path::Path::new(DATA)),
         },
         starting: false,
+        positions: match &headless {
+            Some(_) => Vec::new(),
+            None => load_positions(std::path::Path::new(DATA)),
+        },
+        playing: None,
+        positions_saved: std::time::Instant::now(),
         pictures: Pictures::new(headless.is_none()),
         stack: Vec::new(),
         query: String::new(),
@@ -230,6 +248,19 @@ fn main() {
         return;
     }
     platform::on_event(|e| with(|a| a.event(e)));
+    if let Some(sdk) = sdk {
+        // Where a video is, to start it there next time.
+        match sdk.player_events() {
+            Ok(events) => {
+                std::thread::spawn(move || {
+                    for e in events {
+                        later(move |a| a.player_event(e));
+                    }
+                });
+            }
+            Err(e) => log::warn!("twitch: no player events: {e}"),
+        }
+    }
     ui.show().expect("show");
     if let Err(e) = slint::run_event_loop() {
         log::error!("{e}");
@@ -727,6 +758,7 @@ impl App {
             return;
         }
         self.starting = true;
+        self.playing = None;
         let (twitch, quality) = (self.twitch.clone(), self.quality);
         std::thread::spawn(move || {
             let url = twitch.live_url(&s.login, quality);
@@ -757,20 +789,28 @@ impl App {
         }
         self.starting = true;
         let (twitch, quality) = (self.twitch.clone(), self.quality);
+        let start_ms = resume_at(&self.positions, &v.id, v.seconds);
         std::thread::spawn(move || {
             let url = twitch.video_url(&v.id, quality);
             later(move |a| match url {
-                Ok(url) => a.play(matte_sdk::player::Play {
-                    url,
-                    title: v.title.clone(),
-                    subtitle: Some(join(&[channel, date(&v.published)])),
-                    about: Some(matte_sdk::player::About {
-                        runtime_min: (v.seconds > 0).then_some((v.seconds / 60) as i64),
-                        genres: (!v.game.is_empty()).then(|| vec![v.game.clone()]),
+                Ok(url) => {
+                    if let Some(ms) = start_ms {
+                        a.toast(&format!("Reprise à {}", clock(ms)));
+                    }
+                    a.playing = Some((v.id.clone(), url.clone()));
+                    a.play(matte_sdk::player::Play {
+                        url,
+                        start_ms,
+                        title: v.title.clone(),
+                        subtitle: Some(join(&[channel, date(&v.published)])),
+                        about: Some(matte_sdk::player::About {
+                            runtime_min: (v.seconds > 0).then_some((v.seconds / 60) as i64),
+                            genres: (!v.game.is_empty()).then(|| vec![v.game.clone()]),
+                            ..Default::default()
+                        }),
                         ..Default::default()
-                    }),
-                    ..Default::default()
-                }),
+                    })
+                }
                 Err(e) => {
                     a.starting = false;
                     a.toast_error(format!("Impossible de lancer la vidéo : {e}"))
@@ -784,7 +824,31 @@ impl App {
         let Some(sdk) = self.sdk else { return };
         if let Err(e) = sdk.play(&request) {
             log::warn!("twitch: play: {e}");
-            self.toast_error("Le lecteur n'a pas pu ouvrir ce live.".into());
+            self.toast_error("Le lecteur n'a pas pu s'ouvrir.".into());
+        }
+    }
+
+    /// The player's news: where the video playing is, kept to start it
+    /// there next time.
+    pub fn player_event(&mut self, e: matte_sdk::player::Event) {
+        use matte_sdk::player::EventKind;
+        let Some((id, url)) = &self.playing else { return };
+        if *url != e.url {
+            return;
+        }
+        let id = id.clone();
+        let ended = e.kind == EventKind::Ended;
+        if ended && e.finished == Some(true) {
+            self.positions.retain(|(i, _)| *i != id);
+        } else {
+            remember(&mut self.positions, &id, e.position_ms);
+        }
+        if ended {
+            self.playing = None;
+        }
+        if ended || self.positions_saved.elapsed() > std::time::Duration::from_secs(15) {
+            self.positions_saved = std::time::Instant::now();
+            save_positions(std::path::Path::new(DATA), &self.positions);
         }
     }
 
@@ -1024,6 +1088,49 @@ fn load_quality(dir: &std::path::Path) -> Quality {
     std::fs::read_to_string(dir.join(QUALITY_FILE)).ok().and_then(|s| Quality::from_label(&s)).unwrap_or_default()
 }
 
+fn load_positions(dir: &std::path::Path) -> Vec<(String, i64)> {
+    let text = std::fs::read_to_string(dir.join(POSITIONS_FILE)).unwrap_or_default();
+    text.lines()
+        .filter_map(|l| {
+            let (id, ms) = l.split_once(' ')?;
+            Some((id.to_string(), ms.trim().parse().ok()?))
+        })
+        .collect()
+}
+
+fn save_positions(dir: &std::path::Path, positions: &[(String, i64)]) {
+    let text: String = positions.iter().map(|(id, ms)| format!("{id} {ms}\n")).collect();
+    if let Err(e) = std::fs::write(dir.join(POSITIONS_FILE), text) {
+        log::warn!("twitch: keeping where videos were left: {e}");
+    }
+}
+
+/// `id` was left at `ms`: last in the list, the oldest forgotten.
+fn remember(positions: &mut Vec<(String, i64)>, id: &str, ms: i64) {
+    positions.retain(|(i, _)| i != id);
+    positions.push((id.to_string(), ms));
+    if positions.len() > POSITIONS_KEPT {
+        positions.drain(..positions.len() - POSITIONS_KEPT);
+    }
+}
+
+/// Where to start video `id` of `seconds`: where it was left, unless that
+/// is near its start or its end.
+fn resume_at(positions: &[(String, i64)], id: &str, seconds: u64) -> Option<i64> {
+    let (_, ms) = positions.iter().find(|(i, _)| i == id)?;
+    let end = seconds as i64 * 1000;
+    (*ms > RESUME_MARGIN_MS && (end == 0 || *ms < end - RESUME_MARGIN_MS)).then_some(*ms)
+}
+
+/// 1:02:03, or 2:03 under an hour.
+fn clock(ms: i64) -> String {
+    let s = ms / 1000;
+    match (s / 3600, s / 60 % 60, s % 60) {
+        (0, m, s) => format!("{m}:{s:02}"),
+        (h, m, s) => format!("{h}:{m:02}:{s:02}"),
+    }
+}
+
 fn save_quality(dir: &std::path::Path, q: Quality) {
     if let Err(e) = std::fs::write(dir.join(QUALITY_FILE), q.label()) {
         log::warn!("twitch: keeping the quality: {e}");
@@ -1176,9 +1283,35 @@ mod tests {
     fn the_quality_is_kept() {
         let dir = std::env::temp_dir().join(format!("matte-twitch-quality-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        assert_eq!(load_quality(&dir), Quality::Source);
+        assert_eq!(load_quality(&dir), Quality::Auto);
         save_quality(&dir, Quality::P720);
         assert_eq!(load_quality(&dir), Quality::P720);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_video_starts_where_it_was_left() {
+        let dir = std::env::temp_dir().join(format!("matte-twitch-positions-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut p = load_positions(&dir);
+        assert!(p.is_empty());
+        remember(&mut p, "1", 5_000);
+        remember(&mut p, "2", 600_000);
+        remember(&mut p, "1", 3_723_000);
+        save_positions(&dir, &p);
+        let p = load_positions(&dir);
+        assert_eq!(p, [("2".to_string(), 600_000), ("1".to_string(), 3_723_000)]);
+        assert_eq!(resume_at(&p, "1", 7200), Some(3_723_000));
+        assert_eq!(resume_at(&p, "1", 3740), None, "near its end: from the start");
+        assert_eq!(resume_at(&p, "3", 7200), None);
+        assert_eq!(clock(3_723_000), "1:02:03");
+        assert_eq!(clock(123_000), "2:03");
+        let mut many = Vec::new();
+        for i in 0..POSITIONS_KEPT + 5 {
+            remember(&mut many, &i.to_string(), 60_000);
+        }
+        assert_eq!(many.len(), POSITIONS_KEPT);
+        assert_eq!(many[0].0, "5", "the oldest forgotten");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

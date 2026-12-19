@@ -38,15 +38,23 @@ défilent en dessous.
 Les lives et les vidéos passent par le lecteur de Matte (HLS, H.264), avec son écran,
 ses commandes et son panneau Infos.
 
-**Qualité** (sur la page d'une chaîne) : Source, 720p ou 480p, gardée sur la box pour tous
-les lives et les vidéos. Le lecteur de Matte prend toujours la meilleure qualité d'une
-playlist HLS, sans s'adapter au débit : en 720p ou 480p, l'appli lui donne directement la
-playlist de cette qualité. La source d'un live en 1080p60 demande environ 8,4 Mb/s ; si
-l'image saccade, 720p (environ 4 Mb/s) ou 480p (environ 1,5 Mb/s) la soulage.
+**Qualité** (sur la page d'une chaîne) : Auto, 720p ou 480p, gardée sur la box pour tous
+les lives et les vidéos. En Auto, l'appli donne au lecteur toutes les qualités d'un live ;
+en 720p ou 480p, directement la playlist de cette qualité. La source d'un live en 1080p60
+demande environ 8,4 Mb/s, 720p environ 4 Mb/s et 480p environ 1,5 Mb/s.
+
+Une vidéo à revoir reprend là où on l'avait laissée (sauf près de son début ou de sa fin) ;
+l'appli garde la position des 200 dernières vidéos regardées.
 
 > [!NOTE]
-> Le lecteur de Matte lit toute playlist HLS comme un direct : une vidéo à revoir se lit
-> depuis son début, sans barre de progression ni saut plus loin que ce qui est déjà chargé.
+> Ce qui suit dépend du lecteur de Matte. Les changements HLS de la branche
+> [`fix/hls-reload` de PLinV/Matte](https://github.com/PLinV/Matte/tree/fix/hls-reload) ne sont pas
+> encore dans Matte. Avec eux, un live ne saccade plus quand le réseau suit (la playlist est
+> relue au rythme de ses segments de 2 s, avec 10 s d'avance), Auto baisse la qualité par
+> lui-même quand le débit manque, et une vidéo à revoir a sa durée, sa barre de progression,
+> et on y avance ou recule où on veut. Sans eux, un live en Source peut saccader (720p ou
+> 480p le soulage), et une vidéo se lit comme un direct, depuis son début, sans saut plus
+> loin que ce qui est chargé ni reprise.
 
 ### Télécommande
 

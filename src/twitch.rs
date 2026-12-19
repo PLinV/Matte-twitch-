@@ -226,18 +226,20 @@ pub fn as_login(typed: &str) -> Option<String> {
 /// (`Source`) the system player takes the best the playlist offers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Quality {
+    /// The master playlist: the player starts at the best and comes down
+    /// when the network can't keep up.
     #[default]
-    Source,
+    Auto,
     P720,
     P480,
 }
 
 impl Quality {
-    pub const ALL: [Quality; 3] = [Quality::Source, Quality::P720, Quality::P480];
+    pub const ALL: [Quality; 3] = [Quality::Auto, Quality::P720, Quality::P480];
 
     pub fn label(self) -> &'static str {
         match self {
-            Quality::Source => "Source",
+            Quality::Auto => "Auto",
             Quality::P720 => "720p",
             Quality::P480 => "480p",
         }
@@ -245,7 +247,7 @@ impl Quality {
 
     pub fn max_height(self) -> Option<u32> {
         match self {
-            Quality::Source => None,
+            Quality::Auto => None,
             Quality::P720 => Some(720),
             Quality::P480 => Some(480),
         }
@@ -257,7 +259,11 @@ impl Quality {
     }
 
     pub fn from_label(s: &str) -> Option<Quality> {
-        Self::ALL.into_iter().find(|q| q.label() == s.trim())
+        match s.trim() {
+            // Its name before the player could come down by itself.
+            "Source" => Some(Quality::Auto),
+            s => Self::ALL.into_iter().find(|q| q.label() == s),
+        }
     }
 }
 
@@ -431,7 +437,11 @@ impl Twitch {
         let (token, sig) = self.token(Some(login), None)?;
         let master = format!(
             "{USHER}/api/channel/hls/{login}.m3u8?{}",
-            usher_params(("token", &token), ("sig", &sig), &[("fast_bread", "true"), ("player_backend", "mediaplayer"), ("playlist_include_framerate", "true")])
+            usher_params(
+                ("token", &token),
+                ("sig", &sig),
+                &[("fast_bread", "true"), ("player_backend", "mediaplayer"), ("playlist_include_framerate", "true")]
+            )
         );
         Ok(self.rendition(master, quality))
     }
@@ -447,7 +457,7 @@ impl Twitch {
     /// playlist: for a smaller one, its own playlist is given instead.
     /// The master playlist if that fails, so that it plays anyway.
     fn rendition(&self, master: String, quality: Quality) -> String {
-        if quality == Quality::Source {
+        if quality == Quality::Auto {
             return master;
         }
         let text = match self.http.get(&master, &Vec::new(), LIMIT) {
@@ -564,13 +574,14 @@ mod tests {
     #[test]
     fn the_rendition_fits_the_quality() {
         let v = variants(MASTER);
-        assert_eq!(choose(&v, Quality::Source), None);
+        assert_eq!(choose(&v, Quality::Auto), None);
         assert_eq!(choose(&v, Quality::P720).unwrap().url, "https://x/720p60.m3u8");
         assert_eq!(choose(&v, Quality::P480).unwrap().url, "https://x/480p30.m3u8");
         let only_big = variants("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=1920x1080\nhttps://x/a.m3u8\n");
         assert_eq!(choose(&only_big, Quality::P480).unwrap().url, "https://x/a.m3u8");
         assert_eq!(Quality::from_label(Quality::P720.label()), Some(Quality::P720));
-        assert_eq!(Quality::P480.next(), Quality::Source);
+        assert_eq!(Quality::P480.next(), Quality::Auto);
+        assert_eq!(Quality::from_label("Source\n"), Some(Quality::Auto), "as it was kept before");
     }
 }
 
@@ -596,12 +607,12 @@ mod live_tests {
         eprintln!("search: {:?}", found.iter().take(5).map(|c| &c.login).collect::<Vec<_>>());
         let page = t.channel_page(&top[0].login).expect("channel page").expect("a channel");
         eprintln!("videos: {:?}", page.videos.iter().take(3).map(|v| (&v.id, v.seconds, &v.published)).collect::<Vec<_>>());
-        let live = t.live_url(&top[0].login, Quality::Source).expect("live url");
+        let live = t.live_url(&top[0].login, Quality::Auto).expect("live url");
         eprintln!("LIVE {live}");
         let small = t.live_url(&top[0].login, Quality::P480).expect("480p live url");
         assert!(small.contains("playlist.ttvnw.net"), "{small}");
         if let Some(v) = page.videos.first() {
-            eprintln!("VOD {}", t.video_url(&v.id, Quality::Source).expect("video url"));
+            eprintln!("VOD {}", t.video_url(&v.id, Quality::Auto).expect("video url"));
             let small = t.video_url(&v.id, Quality::P720).expect("720p video url");
             assert!(!small.starts_with(USHER), "{small}");
         }
