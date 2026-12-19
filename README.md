@@ -47,15 +47,22 @@ Une vidéo à revoir reprend là où on l'avait laissée (sauf près de son déb
 l'appli garde la position des 200 dernières vidéos regardées.
 
 > [!NOTE]
-> Ce qui suit dépend du lecteur de Matte. Les changements HLS de la branche
-> [`fix/hls-reload` de PLinV/Matte](https://github.com/PLinV/Matte/tree/fix/hls-reload)
-> ne sont pas encore dans Matte. Avec eux, un live ne saccade plus quand le réseau suit
-> (la playlist est relue au rythme de ses segments de 2 s, avec 10 s d'avance), en Auto
-> un live baisse de qualité par lui-même quand le débit manque, et une vidéo à revoir a
-> sa durée, sa barre de progression, et on y avance ou recule où on veut. Sans eux, le
-> lecteur prend toujours la meilleure qualité, un live en Auto peut saccader (720p ou
-> 480p le soulage), et une vidéo se lit comme un direct, depuis son début, sans saut
-> plus loin que ce qui est chargé ni reprise.
+> Ce qui suit dépend de Matte. Les changements de deux branches de PLinV/Matte ne sont
+> pas encore dans Matte :
+>
+> - [`fix/hls-reload`](https://github.com/PLinV/Matte/tree/fix/hls-reload), le lecteur :
+>   un live ne saccade plus quand le réseau suit (la playlist est relue au rythme de ses
+>   segments de 2 s, avec 10 s d'avance) et continue à travers les pubs ; en Auto, un live
+>   comme une vidéo à revoir baisse de qualité par lui-même quand le débit manque. Une
+>   vidéo à revoir a sa durée, sa barre de progression, on y avance ou recule où on veut,
+>   un passage dont Twitch coupe le son pendant la lecture n'est plus sauté, et la durée
+>   d'une vidéo d'un live en cours grandit avec lui.
+> - [`fix/polices-apps`](https://github.com/PLinV/Matte/tree/fix/polices-apps) : les
+>   titres et les noms en japonais, coréen ou chinois s'affichent.
+>
+> Sans elles, le lecteur prend toujours la meilleure qualité, un live en Auto peut
+> saccader (720p ou 480p le soulage), une vidéo se lit comme un direct, depuis son début,
+> sans saut plus loin que ce qui est chargé ni reprise, et ces écritures restent vides.
 
 ### Télécommande
 
