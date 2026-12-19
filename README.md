@@ -5,8 +5,10 @@
 ![L'accueil : tes chaînes en grands cercles, celles en direct cerclées de rouge, et Lives populaires, Catégories, Rechercher en dessous](docs/screenshots/home.png)
 
 > [!WARNING]
-> Première version, pas encore essayée sur une vraie box ni contre le vrai Twitch :
-> les captures viennent d'un rendu sans box, avec des chaînes inventées.
+> Essayée contre le vrai Twitch et dans la VM QEMU de Matte, pas encore sur une vraie box.
+> Elle a besoin de changements du lecteur de Matte qui n'y sont pas encore (voir plus bas).
+> Les captures viennent d'un rendu sans box, avec des chaînes inventées. Voir aussi les
+> [limites connues](#limites-connues).
 
 ## Ce qu'elle fait
 
@@ -53,7 +55,9 @@ l'appli garde la position des 200 dernières vidéos regardées.
 
 > [!NOTE]
 > Ce qui suit dépend de Matte. Les changements de deux branches de PLinV/Matte ne sont
-> pas encore dans Matte :
+> pas encore dans Matte ; ils sont proposés dans
+> [RichardDorian/Matte#197](https://github.com/RichardDorian/Matte/pull/197) (le lecteur) et
+> [RichardDorian/Matte#196](https://github.com/RichardDorian/Matte/pull/196) (les polices) :
 >
 > - [`fix/hls-reload`](https://github.com/PLinV/Matte/tree/fix/hls-reload), le lecteur :
 >   un live ne saccade plus quand le réseau suit (la playlist est relue au rythme de ses
@@ -106,9 +110,45 @@ Twitch laisse en général entrer sans pub ; avec celui de la page twitch.tv, en
 populaire sur deux commence par une pub. Essayé dans la VM de Matte avec ce dernier : la pub
 est sautée, puis le live s'affiche à 30 images/s.
 
-Ce qu'elle n'encaisse pas : un changement des champs de l'API GraphQL, ou une vérification
-d'intégrité (Client-Integrity) exigée sans compte. Il faudrait alors une mise à jour de
-l'appli.
+## Limites connues
+
+**Ce qui dépend de Matte**
+
+- Sans les deux branches de PLinV/Matte citées plus haut (en attente dans les pull requests
+  #196 et #197 de Matte), l'appli marche mal : un live en
+  Auto peut saccader, les lives en MP4 fragmenté (une partie de ceux de Twitch, de plus en
+  plus) chargent sans fin, une vidéo à revoir se lit comme un direct, et les noms en
+  japonais, coréen ou chinois restent vides.
+- Le lecteur de Matte lit un flux d'un seul tenant : il ne peut pas passer d'un format
+  d'image à un autre en cours de lecture. D'où les deux limites suivantes.
+- **Pendant une pub, l'image reste figée** le temps de la pub (moins ce qui était chargé
+  d'avance), le son coupé, puis le live reprend. La pub n'est pas montrée. Seules des pubs
+  au début d'un live ont été vues en vrai ; celles qui arrivent au milieu passent par le
+  même chemin, sans avoir été observées.
+- **En Auto, un live en MP4 fragmenté garde la qualité choisie au départ** : Twitch donne à
+  chaque qualité de ces chaînes sa propre section d'initialisation, que le lecteur ne peut
+  pas prendre en route. Si le débit baisse ensuite, ça saccade : choisir 720p ou 480p.
+  Les lives en MPEG-TS, eux, changent de qualité en cours de lecture.
+- Un live est joint 10 s avant son direct : il a plus de retard que sur twitch.tv.
+- Les emojis des titres ne s'affichent pas : il reste un blanc à leur place. Les polices de
+  Matte n'en ont pas.
+
+**Ce qui dépend de Twitch**
+
+- L'appli passe par l'API du lecteur web de Twitch, pas par l'API officielle. Elle ne
+  tient pas sans mise à jour si Twitch change les champs de cette API, ou s'il exige une
+  vérification d'intégrité (Client-Integrity) sans compte.
+- Sans compte Twitch : pas de connexion, pas de chat, les chaînes suivies ne sont gardées
+  que sur la box. Les vidéos réservées aux abonnés et celles bloquées dans le pays de la
+  box ne se lisent pas (l'appli le dit).
+- Le jeton de lecture apparaît dans l'adresse montrée par le panneau Infos du lecteur. Il
+  est public et ne dure que quelques minutes.
+
+**Ce qui n'a pas été essayé**
+
+- Une vraie box (TV, télécommande, décodage matériel autre que celui de la VM).
+- Une longue séance de plusieurs heures sur le même live.
+- Le paquet publié et installé depuis l'App Store (voir [La publier](#la-publier)).
 
 ## L'appli dans Matte
 
@@ -127,8 +167,8 @@ cargo test -- --ignored --nocapture   # contre le vrai Twitch : chaque requête,
 cargo run -- --headless --page home --shot shots/home.png   # captures, sans box
 ```
 
-`--page` peut valoir `home`, `home-empty`, `live`, `games`, `game`, `search`, `channel` ou
-`channel-offline`, `search-empty` ; `--keys down,right` appuie d'abord sur ces touches.
+`--page` peut valoir `home`, `home-empty`, `live`, `games`, `game`, `search`, `channel`,
+`channel-offline`, `channel-long` (un titre et une description très longs) ou `search-empty` ; `--keys down,right` appuie d'abord sur ces touches.
 
 Pour la box, liée statiquement (voir `docs/apps/oci-publishing.md` dans Matte) :
 
