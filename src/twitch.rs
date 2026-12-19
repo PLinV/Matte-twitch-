@@ -213,10 +213,89 @@ pub fn encode(v: &str) -> String {
 }
 
 /// A login as Twitch accepts it: letters, digits and `_`, lower case.
+/// Also the last part of a twitch.tv address, with or without its
+/// query or a trailing `/`.
 pub fn as_login(typed: &str) -> Option<String> {
     let l = typed.trim().trim_start_matches('@').to_lowercase();
-    let l = l.rsplit('/').next().unwrap_or(&l).to_string();
+    let l = l.split(['?', '#']).next().unwrap_or_default().trim_end_matches('/');
+    let l = l.rsplit('/').next().unwrap_or(l).to_string();
     (!l.is_empty() && l.len() <= 25 && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')).then_some(l)
+}
+
+/// The most a picture may be tall, by the viewer's choice. Without one
+/// (`Source`) the system player takes the best the playlist offers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Quality {
+    #[default]
+    Source,
+    P720,
+    P480,
+}
+
+impl Quality {
+    pub const ALL: [Quality; 3] = [Quality::Source, Quality::P720, Quality::P480];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Quality::Source => "Source",
+            Quality::P720 => "720p",
+            Quality::P480 => "480p",
+        }
+    }
+
+    pub fn max_height(self) -> Option<u32> {
+        match self {
+            Quality::Source => None,
+            Quality::P720 => Some(720),
+            Quality::P480 => Some(480),
+        }
+    }
+
+    pub fn next(self) -> Quality {
+        let i = Self::ALL.iter().position(|q| *q == self).unwrap_or(0);
+        Self::ALL[(i + 1) % Self::ALL.len()]
+    }
+
+    pub fn from_label(s: &str) -> Option<Quality> {
+        Self::ALL.into_iter().find(|q| q.label() == s.trim())
+    }
+}
+
+/// A rendition with pictures in a master playlist.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Variant {
+    pub url: String,
+    pub bandwidth: u64,
+    pub height: u32,
+}
+
+/// The renditions with pictures of a master playlist (`audio_only` has
+/// none), with their absolute addresses as Twitch gives them.
+pub fn variants(master: &str) -> Vec<Variant> {
+    let mut out = Vec::new();
+    let mut pending: Option<(u64, u32)> = None;
+    for line in master.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        if let Some(attrs) = line.strip_prefix("#EXT-X-STREAM-INF:") {
+            let get = |key: &str| attrs.split(',').find_map(|a| a.strip_prefix(key)?.strip_prefix('='));
+            let bandwidth = get("BANDWIDTH").and_then(|b| b.parse().ok()).unwrap_or(0);
+            let height = get("RESOLUTION").and_then(|r| r.split_once('x')).and_then(|(_, h)| h.parse().ok());
+            pending = height.map(|h| (bandwidth, h));
+        } else if !line.starts_with('#') {
+            if let Some((bandwidth, height)) = pending.take() {
+                if line.starts_with("https://") {
+                    out.push(Variant { url: line.to_string(), bandwidth, height });
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The rendition to play for `quality`: the richest at most as tall,
+/// else the smallest there is.
+pub fn choose(variants: &[Variant], quality: Quality) -> Option<&Variant> {
+    let max = quality.max_height()?;
+    variants.iter().filter(|v| v.height <= max).max_by_key(|v| (v.height, v.bandwidth)).or_else(|| variants.iter().min_by_key(|v| (v.height, v.bandwidth)))
 }
 
 impl Twitch {
@@ -348,35 +427,61 @@ impl Twitch {
     /// The HLS playlist of a live channel, for the system player. The
     /// token is short-lived and public (what twitch.tv shows anyone), and
     /// Twitch takes it only in the URL.
-    pub fn live_url(&self, login: &str) -> Result<String, Error> {
+    pub fn live_url(&self, login: &str, quality: Quality) -> Result<String, Error> {
         let (token, sig) = self.token(Some(login), None)?;
-        Ok(format!(
+        let master = format!(
             "{USHER}/api/channel/hls/{login}.m3u8?{}",
-            usher_params(&token, &sig, &[("fast_bread", "true"), ("player_backend", "mediaplayer"), ("playlist_include_framerate", "true")])
-        ))
+            usher_params(("token", &token), ("sig", &sig), &[("fast_bread", "true"), ("player_backend", "mediaplayer"), ("playlist_include_framerate", "true")])
+        );
+        Ok(self.rendition(master, quality))
     }
 
     /// The HLS playlist of a past broadcast.
-    pub fn video_url(&self, id: &str) -> Result<String, Error> {
+    pub fn video_url(&self, id: &str, quality: Quality) -> Result<String, Error> {
         let (token, sig) = self.token(None, Some(id))?;
-        let mut p = usher_params(&token, &sig, &[("player_backend", "mediaplayer")]);
-        // Videos name their token `nauth`.
-        p = p.replacen("token=", "nauth=", 1).replacen("sig=", "nauthsig=", 1);
-        Ok(format!("{USHER}/vod/{id}.m3u8?{p}"))
+        let master = format!("{USHER}/vod/{id}.m3u8?{}", usher_params(("nauth", &token), ("nauthsig", &sig), &[("player_backend", "mediaplayer")]));
+        Ok(self.rendition(master, quality))
+    }
+
+    /// The system player always takes the richest rendition of a master
+    /// playlist: for a smaller one, its own playlist is given instead.
+    /// The master playlist if that fails, so that it plays anyway.
+    fn rendition(&self, master: String, quality: Quality) -> String {
+        if quality == Quality::Source {
+            return master;
+        }
+        let text = match self.http.get(&master, &Vec::new(), LIMIT) {
+            Ok(b) => String::from_utf8_lossy(&b).into_owned(),
+            Err(e) => {
+                log::warn!("twitch: the renditions: {e}");
+                return master;
+            }
+        };
+        match choose(&variants(&text), quality) {
+            Some(v) => {
+                log::info!("twitch: playing {}p at {} b/s", v.height, v.bandwidth);
+                v.url.clone()
+            }
+            None => master,
+        }
     }
 }
 
-fn usher_params(token: &str, sig: &str, extra: &[(&str, &str)]) -> String {
-    let mut p = vec![
-        ("allow_source".to_string(), "true".to_string()),
-        ("allow_audio_only".into(), "true".into()),
+/// The query of a usher.ttvnw.net playlist: the token and its signature
+/// under the names a live (`token`, `sig`) or a video (`nauth`,
+/// `nauthsig`) takes.
+fn usher_params(token: (&str, &str), sig: (&str, &str), extra: &[(&str, &str)]) -> String {
+    let p_value = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(1) % 9_999_999).to_string();
+    let mut p: Vec<(&str, &str)> = vec![
+        ("allow_source", "true"),
+        ("allow_audio_only", "true"),
         // H.264: what every box decodes.
-        ("supported_codecs".into(), "avc1".into()),
-        ("p".into(), (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(1) % 9_999_999).to_string()),
-        ("sig".into(), sig.to_string()),
-        ("token".into(), token.to_string()),
+        ("supported_codecs", "avc1"),
+        ("p", &p_value),
+        sig,
+        token,
     ];
-    p.extend(extra.iter().map(|(k, v)| (k.to_string(), v.to_string())));
+    p.extend_from_slice(extra);
     p.iter().map(|(k, v)| format!("{k}={}", encode(v))).collect::<Vec<_>>().join("&")
 }
 
@@ -419,15 +524,86 @@ mod tests {
     fn logins_are_cleaned_up() {
         assert_eq!(as_login(" @ZeratoR "), Some("zerator".into()));
         assert_eq!(as_login("https://www.twitch.tv/squeezie"), Some("squeezie".into()));
+        assert_eq!(as_login("https://www.twitch.tv/squeezie/"), Some("squeezie".into()));
+        assert_eq!(as_login("twitch.tv/zerator?ref=x"), Some("zerator".into()));
         assert_eq!(as_login("two words"), None);
         assert_eq!(as_login(""), None);
     }
 
     #[test]
     fn tokens_are_encoded_in_the_url() {
-        let p = usher_params("{\"a\":1}", "abc", &[]);
+        let p = usher_params(("token", "{\"a\":1}"), ("sig", "abc"), &[]);
         assert!(p.contains("token=%7B%22a%22%3A1%7D"));
-        assert!(p.contains("sig=abc"));
+        assert!(p.contains("&sig=abc"));
         assert!(p.contains("supported_codecs=avc1"));
+        let v = usher_params(("nauth", "t"), ("nauthsig", "s"), &[]);
+        assert!(v.contains("&nauth=t") && v.contains("&nauthsig=s") && !v.contains("&token=") && !v.contains("&sig="));
+    }
+
+    const MASTER: &str = "#EXTM3U\n\
+        #EXT-X-MEDIA:TYPE=VIDEO,GROUP-ID=\"chunked\",NAME=\"1080p60 (source)\",AUTOSELECT=YES,DEFAULT=YES\n\
+        #EXT-X-STREAM-INF:BANDWIDTH=8396816,RESOLUTION=1920x1080,CODECS=\"avc1.64002A,mp4a.40.2\",VIDEO=\"chunked\",FRAME-RATE=60.000\n\
+        https://x/source.m3u8\n\
+        #EXT-X-STREAM-INF:BANDWIDTH=4198081,RESOLUTION=1280x720,CODECS=\"avc1.640020,mp4a.40.2\",VIDEO=\"720p60\",FRAME-RATE=60.000\n\
+        https://x/720p60.m3u8\n\
+        #EXT-X-STREAM-INF:BANDWIDTH=2373000,RESOLUTION=1280x720,CODECS=\"avc1.4D401F,mp4a.40.2\",VIDEO=\"720p30\",FRAME-RATE=30.000\n\
+        https://x/720p30.m3u8\n\
+        #EXT-X-STREAM-INF:BANDWIDTH=1517750,RESOLUTION=852x480,CODECS=\"avc1.64001F,mp4a.40.2\",VIDEO=\"480p30\",FRAME-RATE=30.000\n\
+        https://x/480p30.m3u8\n\
+        #EXT-X-STREAM-INF:BANDWIDTH=216591,CODECS=\"mp4a.40.2\",VIDEO=\"audio_only\"\n\
+        https://x/audio_only.m3u8\n";
+
+    #[test]
+    fn renditions_are_read_without_the_sound_only_one() {
+        let v = variants(MASTER);
+        assert_eq!(v.len(), 4);
+        assert_eq!(v[0], Variant { url: "https://x/source.m3u8".into(), bandwidth: 8396816, height: 1080 });
+        assert!(v.iter().all(|v| !v.url.contains("audio_only")));
+    }
+
+    #[test]
+    fn the_rendition_fits_the_quality() {
+        let v = variants(MASTER);
+        assert_eq!(choose(&v, Quality::Source), None);
+        assert_eq!(choose(&v, Quality::P720).unwrap().url, "https://x/720p60.m3u8");
+        assert_eq!(choose(&v, Quality::P480).unwrap().url, "https://x/480p30.m3u8");
+        let only_big = variants("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=1920x1080\nhttps://x/a.m3u8\n");
+        assert_eq!(choose(&only_big, Quality::P480).unwrap().url, "https://x/a.m3u8");
+        assert_eq!(Quality::from_label(Quality::P720.label()), Some(Quality::P720));
+        assert_eq!(Quality::P480.next(), Quality::Source);
+    }
+}
+
+#[cfg(test)]
+mod live_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "reaches twitch.tv"]
+    fn every_query_answers() {
+        let t = Twitch::default();
+        let top = t.top_streams(5).expect("top streams");
+        eprintln!("top: {:?}", top.iter().map(|s| (&s.login, s.viewers, &s.game)).collect::<Vec<_>>());
+        assert!(!top.is_empty());
+        let games = t.top_games(5).expect("top games");
+        eprintln!("games: {:?}", games.iter().map(|g| (&g.name, g.viewers, &g.box_art)).collect::<Vec<_>>());
+        assert!(!games.is_empty());
+        let gs = t.game_streams(&games[0].name, 5).expect("game streams");
+        eprintln!("in {}: {}", games[0].name, gs.len());
+        let ch = t.channels(&[top[0].login.clone(), "zerator".into()]).expect("channels");
+        eprintln!("channels: {:?}", ch.iter().map(|c| (&c.login, c.followers, c.live.is_some())).collect::<Vec<_>>());
+        let found = t.search("zerator").expect("search");
+        eprintln!("search: {:?}", found.iter().take(5).map(|c| &c.login).collect::<Vec<_>>());
+        let page = t.channel_page(&top[0].login).expect("channel page").expect("a channel");
+        eprintln!("videos: {:?}", page.videos.iter().take(3).map(|v| (&v.id, v.seconds, &v.published)).collect::<Vec<_>>());
+        let live = t.live_url(&top[0].login, Quality::Source).expect("live url");
+        eprintln!("LIVE {live}");
+        let small = t.live_url(&top[0].login, Quality::P480).expect("480p live url");
+        assert!(small.contains("playlist.ttvnw.net"), "{small}");
+        if let Some(v) = page.videos.first() {
+            eprintln!("VOD {}", t.video_url(&v.id, Quality::Source).expect("video url"));
+            let small = t.video_url(&v.id, Quality::P720).expect("720p video url");
+            assert!(!small.starts_with(USHER), "{small}");
+        }
     }
 }

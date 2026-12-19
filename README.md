@@ -17,14 +17,14 @@
 | ![Les catégories : la jaquette de la catégorie sélectionnée, les rangées de jaquettes](docs/screenshots/games.png) | ![Une rangée plus bas : le bandeau suit la sélection](docs/screenshots/live-row.png) |
 | Les catégories | Le bandeau suit la sélection, rangée après rangée |
 
-L'accueil reprend l'esprit de l'écran « Qui regarde ? » de l'appli Jellyfin : une lumière
+L'accueil reprend l'esprit de l'écran "Qui regarde ?" de l'appli Jellyfin : une lumière
 douce venue du haut, un grand titre, de grands cercles et des boutons en pilule. Les autres
 pages se parcourent comme une appli de streaming : ce qui est sélectionné s'affiche en grand
 en haut (son image en fond, son titre, sa chaîne, ses spectateurs) et des rangées de cartes
 défilent en dessous.
 
 - **L'accueil** : les chaînes que tu suis en grands cercles (cerclées de rouge quand elles
-  sont en direct, celles-là d'abord), « Ajouter une chaîne », puis trois boutons :
+  sont en direct, celles-là d'abord), "Ajouter une chaîne", puis trois boutons :
   Lives populaires, Catégories, Rechercher. Les chaînes suivies sont gardées sur la box,
   sans compte Twitch.
 - **Lives populaires** : le top du moment, puis une rangée par catégorie parmi les plus regardées.
@@ -33,10 +33,20 @@ défilent en dessous.
 - **Rechercher** : une barre de recherche en haut à droite de chaque page (flèche du haut),
   et une grande barre sur la page Rechercher. OK ouvre le clavier de Matte ; on cherche une
   chaîne par son nom ou son adresse twitch.tv, et les chaînes en direct viennent d'abord.
-- **La page d'une chaîne** : Regarder le live, Suivre, et ses vidéos récentes à revoir.
+- **La page d'une chaîne** : Regarder le live, Suivre, Qualité, et ses vidéos récentes à revoir.
 
 Les lives et les vidéos passent par le lecteur de Matte (HLS, H.264), avec son écran,
 ses commandes et son panneau Infos.
+
+**Qualité** (sur la page d'une chaîne) : Source, 720p ou 480p, gardée sur la box pour tous
+les lives et les vidéos. Le lecteur de Matte prend toujours la meilleure qualité d'une
+playlist HLS, sans s'adapter au débit : en 720p ou 480p, l'appli lui donne directement la
+playlist de cette qualité. La source d'un live en 1080p60 demande environ 8,4 Mb/s ; si
+l'image saccade, 720p (environ 4 Mb/s) ou 480p (environ 1,5 Mb/s) la soulage.
+
+> [!NOTE]
+> Le lecteur de Matte lit toute playlist HLS comme un direct : une vidéo à revoir se lit
+> depuis son début, sans barre de progression ni saut plus loin que ce qui est déjà chargé.
 
 ### Télécommande
 
@@ -71,6 +81,7 @@ Jellyfin).
 
 ```sh
 cargo test
+cargo test -- --ignored --nocapture   # contre le vrai Twitch : chaque requête, les jetons, les qualités
 cargo run -- --headless --page home --shot shots/home.png   # captures, sans box
 ```
 

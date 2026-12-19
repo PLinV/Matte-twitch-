@@ -23,12 +23,14 @@ use pictures::Pictures;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::rc::Rc;
-use twitch::{Channel, ChannelPage, Game, Stream, Twitch, Video};
+use twitch::{Channel, ChannelPage, Game, Quality, Stream, Twitch, Video};
 
 slint::include_modules!();
 
 /// The app's folder in its container: kept until it is removed.
 const DATA: &str = "/data";
+/// Where the chosen quality is kept, in `DATA`.
+const QUALITY_FILE: &str = "quality";
 /// On-screen sizes, in logical pixels, of what pictures are made for
 /// (ui/main.slint's `Layout` and `Circle`).
 pub const WIDE_PICTURE: (u32, u32) = (384, 216);
@@ -125,6 +127,8 @@ enum Target {
     Item(Item),
     Watch(Stream),
     Follow(String),
+    /// The next quality, for every live and video.
+    Quality,
     Open(Place),
     /// Home's "Add a channel" and "Search": Search, with the keyboard up.
     Add,
@@ -135,6 +139,9 @@ pub struct App {
     ui: slint::Weak<TwitchWindow>,
     twitch: Twitch,
     follows: Follows,
+    quality: Quality,
+    /// A live or a video is being asked for: another press does nothing.
+    starting: bool,
     pictures: Pictures,
     stack: Vec<Page>,
     query: String,
@@ -201,6 +208,11 @@ fn main() {
         ui: ui.as_weak(),
         twitch: Twitch::default(),
         follows,
+        quality: match &headless {
+            Some(_) => Quality::Source,
+            None => load_quality(std::path::Path::new(DATA)),
+        },
+        starting: false,
         pictures: Pictures::new(headless.is_none()),
         stack: Vec::new(),
         query: String::new(),
@@ -275,7 +287,7 @@ fn fetch(twitch: &Twitch, place: Place, follows: &[String], query: &str) -> Resu
         }
         Place::Channel { login } => match twitch.channel_page(&login)? {
             Some(p) => Content::Channel(p),
-            None => Content::Failed(format!("Il n'y a pas de chaîne « {login} » sur Twitch.")),
+            None => Content::Failed(format!("Il n'y a pas de chaîne \"{login}\" sur Twitch.")),
         },
     })
 }
@@ -295,7 +307,7 @@ struct Hero {
 }
 
 fn join(parts: &[String]) -> String {
-    parts.iter().filter(|p| !p.is_empty()).cloned().collect::<Vec<_>>().join(" · ")
+    parts.iter().filter(|p| !p.is_empty()).cloned().collect::<Vec<_>>().join(" - ")
 }
 
 impl Hero {
@@ -472,9 +484,9 @@ impl App {
     fn buttons(&self) -> Vec<(PageButton, Target)> {
         let icons = self.ui.upgrade().map(|u| {
             let i = u.global::<Icons>();
-            (i.get_play(), i.get_star(), i.get_check(), i.get_search(), i.get_tv(), i.get_grid())
+            (i.get_play(), i.get_star(), i.get_check(), i.get_search(), i.get_tv(), i.get_grid(), i.get_monitor())
         });
-        let (play, star, check, search, tv, grid) = icons.unwrap_or_default();
+        let (play, star, check, search, tv, grid, monitor) = icons.unwrap_or_default();
         let b = |label: &str, icon: &SharedString, primary| PageButton { label: label.into(), icon: icon.clone(), primary };
         let page = self.top();
         match (&page.place, &page.content) {
@@ -490,6 +502,7 @@ impl App {
                 }
                 let followed = self.follows.contains(login);
                 out.push((if followed { b("Suivie", &check, false) } else { b("Suivre", &star, false) }, Target::Follow(login.clone())));
+                out.push((b(&format!("Qualité : {}", self.quality.label()), &monitor, false), Target::Quality));
                 out
             }
             _ => Vec::new(),
@@ -661,6 +674,13 @@ impl App {
                 self.toast(if now { "Chaîne suivie : elle est sur l'accueil" } else { "Tu ne suis plus cette chaîne" });
                 self.show();
             }
+            Target::Quality => {
+                self.quality = self.quality.next();
+                if self.sdk.is_some() {
+                    save_quality(std::path::Path::new(DATA), self.quality);
+                }
+                self.show();
+            }
             Target::Add => {
                 self.push(Place::Search);
                 self.keyboard();
@@ -703,12 +723,13 @@ impl App {
 
     /// Play a live channel with the system player.
     fn watch(&mut self, s: Stream) {
-        if self.sdk.is_none() {
+        if self.sdk.is_none() || self.starting {
             return;
         }
-        let twitch = self.twitch.clone();
+        self.starting = true;
+        let (twitch, quality) = (self.twitch.clone(), self.quality);
         std::thread::spawn(move || {
-            let url = twitch.live_url(&s.login);
+            let url = twitch.live_url(&s.login, quality);
             later(move |a| match url {
                 Ok(url) => a.play(matte_sdk::player::Play {
                     url,
@@ -722,18 +743,22 @@ impl App {
                     }),
                     ..Default::default()
                 }),
-                Err(e) => a.toast_error(format!("Impossible de lancer le live de {} : {e}", s.name)),
+                Err(e) => {
+                    a.starting = false;
+                    a.toast_error(format!("Impossible de lancer le live de {} : {e}", s.name))
+                }
             });
         });
     }
 
     fn watch_video(&mut self, v: Video, channel: String) {
-        if self.sdk.is_none() {
+        if self.sdk.is_none() || self.starting {
             return;
         }
-        let twitch = self.twitch.clone();
+        self.starting = true;
+        let (twitch, quality) = (self.twitch.clone(), self.quality);
         std::thread::spawn(move || {
-            let url = twitch.video_url(&v.id);
+            let url = twitch.video_url(&v.id, quality);
             later(move |a| match url {
                 Ok(url) => a.play(matte_sdk::player::Play {
                     url,
@@ -746,12 +771,16 @@ impl App {
                     }),
                     ..Default::default()
                 }),
-                Err(e) => a.toast_error(format!("Impossible de lancer la vidéo : {e}")),
+                Err(e) => {
+                    a.starting = false;
+                    a.toast_error(format!("Impossible de lancer la vidéo : {e}"))
+                }
             });
         });
     }
 
     fn play(&mut self, request: matte_sdk::player::Play) {
+        self.starting = false;
         let Some(sdk) = self.sdk else { return };
         if let Err(e) = sdk.play(&request) {
             log::warn!("twitch: play: {e}");
@@ -786,11 +815,11 @@ impl App {
             (Place::Live, _) => "Lives populaires".into(),
             (Place::Games, _) => "Catégories".into(),
             (Place::Search, _) => "Rechercher".into(),
-            (Place::Game { display, .. }, _) => format!("Catégories · {display}"),
-            (Place::Channel { .. }, Content::Channel(p)) => format!("Chaînes · {}", p.channel.name),
-            (Place::Channel { login }, _) => format!("Chaînes · {login}"),
+            (Place::Game { display, .. }, _) => format!("Catégories - {display}"),
+            (Place::Channel { .. }, Content::Channel(p)) => format!("Chaînes - {}", p.channel.name),
+            (Place::Channel { login }, _) => format!("Chaînes - {login}"),
         };
-        format!("Twitch · {at}")
+        format!("Twitch - {at}")
     }
 
     /// What the hero shows: the focused card, or the page itself.
@@ -890,7 +919,7 @@ impl App {
             Content::Failed(why) => (false, why.clone(), true),
             Content::Nothing => (false, "Écris le nom d'une chaîne, ou son adresse twitch.tv : les chaînes en direct viennent en premier.".into(), false),
             Content::Rows(r) if r.iter().all(|r| r.items.is_empty()) => match page.place {
-                Place::Search => (false, format!("Aucune chaîne trouvée pour « {} ».", self.query), false),
+                Place::Search => (false, format!("Aucune chaîne trouvée pour \"{}\".", self.query), false),
                 _ => (false, "Personne n'est en direct ici en ce moment.".into(), false),
             },
             Content::Channel(p) if p.videos.is_empty() => (false, "Cette chaîne n'a pas de vidéos à revoir.".into(), false),
@@ -991,6 +1020,16 @@ impl App {
     }
 }
 
+fn load_quality(dir: &std::path::Path) -> Quality {
+    std::fs::read_to_string(dir.join(QUALITY_FILE)).ok().and_then(|s| Quality::from_label(&s)).unwrap_or_default()
+}
+
+fn save_quality(dir: &std::path::Path, q: Quality) {
+    if let Err(e) = std::fs::write(dir.join(QUALITY_FILE), q.label()) {
+        log::warn!("twitch: keeping the quality: {e}");
+    }
+}
+
 /// Live channels first, the most watched first; then the others by name.
 fn sort_followed(c: &mut [Channel]) {
     c.sort_by(|a, b| match (&a.live, &b.live) {
@@ -1071,7 +1110,7 @@ pub fn length(seconds: u64) -> String {
     }
 }
 
-/// "2026-12-18T20:01:00Z" → "18/12/2026".
+/// "2026-12-18T20:01:00Z" -> "18/12/2026".
 pub fn date(iso: &str) -> String {
     let d = iso.get(..10).unwrap_or_default();
     let p: Vec<&str> = d.split('-').collect();
@@ -1131,6 +1170,16 @@ mod tests {
         assert_eq!(length(2 * 3600 + 5 * 60), "2 h 05");
         assert_eq!(date("2026-12-18T20:01:00Z"), "18/12/2026");
         assert_eq!(date(""), "");
+    }
+
+    #[test]
+    fn the_quality_is_kept() {
+        let dir = std::env::temp_dir().join(format!("matte-twitch-quality-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(load_quality(&dir), Quality::Source);
+        save_quality(&dir, Quality::P720);
+        assert_eq!(load_quality(&dir), Quality::P720);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
