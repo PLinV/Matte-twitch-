@@ -1,0 +1,28 @@
+# This repository as a Matte app repository (Matte's docs/apps/repository.md):
+# in the App Store, Repositories > Add, type PLinV/Matte-twitch-.
+#
+# Format 2 (Matte decisions 0035 and 0036): Twitch is a sandboxed app, an
+# OCI artifact on ghcr.io (the App Store installs its `latest` tag), signed
+# with cosign. Not published yet: the release, and the key below, are still
+# to do (README.md, "La publier"). A box refuses an app without a key.
+
+format = 2
+name = "Twitch pour Matte"
+description = "L'appli Twitch, depuis son propre dépôt."
+homepage = "https://github.com/PLinV/Matte-twitch-"
+
+[[apps]]
+id = "dev.plinv.twitch"
+oci = "ghcr.io/plinv/matte-twitch"
+name = "Twitch"
+summary = "Les lives et les vidéos Twitch"
+description = "Les chaînes les plus regardées, les catégories, tes chaînes suivies et leurs vidéos, lus avec le lecteur du système. Sans compte Twitch."
+color = "#9146FF"
+mono = "Tw"
+categories = ["video"]
+# The public half of the release key (cosign.pub), once there is one:
+# keys = [{ id = "2026-12", pem = """
+# -----BEGIN PUBLIC KEY-----
+# ...
+# -----END PUBLIC KEY-----
+# """ }]

@@ -1,0 +1,81 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_NET_RETRY: 10
+  # Matte's crates come from its git repository, which has a submodule
+  # (buildroot): the git CLI fetches it faster than libgit2.
+  CARGO_NET_GIT_FETCH_WITH_CLI: true
+
+jobs:
+  check:
+    name: Format, Clippy, tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+      - name: Screenshots (headless, made-up channels)
+        run: |
+          for p in live games follows search channel; do
+            cargo run --quiet -- --headless --page $p --shot shots/$p.png
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: shots/
+          retention-days: 7
+
+  payload:
+    name: Payload (x86_64, static)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: payload
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # Matte's docs/apps/oci-publishing.md: linked statically, the
+      # container's / as a zstd tar.
+      - name: Build
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: cargo build --release --target x86_64-unknown-linux-gnu
+      - name: Payload
+        run: |
+          mkdir -p payload/app/bin
+          cp target/x86_64-unknown-linux-gnu/release/matte-twitch payload/app/bin/
+          tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 -C payload -cf - . | zstd -19 -o payload-x86_64.tar.zst
+          cp manifest.json manifest-x86_64.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matte-twitch-payload-x86_64
+          path: |
+            payload-x86_64.tar.zst
+            manifest-x86_64.json
+          retention-days: 14

@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "dev.plinv.twitch",
+  "version": "0.1.0",
+  "name": "Twitch",
+  "entrypoint": ["/app/bin/matte-twitch"],
+  "arch": "x86_64",
+  "min_api": { "ui": 1, "lifecycle": 1, "player": 1, "notify": 1 },
+  "permissions": ["network"],
+  "limits": { "memory_mib": 384, "pids": 64 },
+  "color": "#9146FF",
+  "mono": "Tw",
+  "handles": ["twitch"]
+}

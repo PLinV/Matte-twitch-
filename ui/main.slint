@@ -1,0 +1,436 @@
+// Twitch for Matte: its one window, on the design system's ground.
+//
+// A rail of sections on the left (Live, Categories, Followed, Search),
+// and the page on the right: a heading, an optional row of buttons (a
+// channel's Watch and Follow, Search's field) and a grid of cards. The
+// focus is kept in Rust (src/main.rs) and passed in as properties.
+
+import { Theme, Icons } from "@matte/theme.slint";
+import { NavItem, Icon, Hint, ActivityIndicator, FocusRing, Entrance } from "@matte/components.slint";
+import { NavEntry } from "@matte/types.slint";
+
+export { Icons, NavEntry }
+
+// Twitch's own purple, for the live and brand marks only.
+export global Brand {
+    out property <color> purple: #9146FF;
+    out property <color> live: #EB0400;
+}
+
+// What a card shows: a stream, a category, a channel or a video.
+export struct Card {
+    title: string,
+    line1: string,
+    line2: string,
+    // Over the picture, bottom left: viewers, a length.
+    badge: string,
+    // The red LIVE mark, top left.
+    live: bool,
+    picture: image,
+    has-picture: bool,
+    // The picture is an avatar: a circle in the middle of the card.
+    round: bool,
+    // Two letters while there is no picture.
+    mono: string,
+}
+
+export struct PageButton {
+    label: string,
+    icon: string,
+    // Drawn in Twitch purple when not focused (Watch).
+    primary: bool,
+}
+
+// The layout of the grid: Rust keeps the same numbers (src/main.rs).
+export global Grid {
+    out property <length> content-x: 440px;
+    out property <length> content-w: 1920px - self.content-x - Theme.margin-x;
+    out property <length> gap: 32px;
+    // Wide cards: 4 a row, 16:9. Tall ones (box art): 7 a row, 3:4.
+    out property <int> wide-columns: 4;
+    out property <int> tall-columns: 7;
+}
+
+component CardView {
+    in property <Card> card;
+    in property <bool> focused;
+    in property <bool> tall;
+    property <length> pic-h: root.tall ? root.width * 4 / 3 : root.width * 9 / 16;
+    height: self.pic-h + (root.tall ? 76px : 104px);
+
+    FocusRing {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.pic-h;
+        focused: root.focused;
+    }
+    pic := Rectangle {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.pic-h;
+        border-radius: Theme.radius-tile;
+        clip: true;
+        background: Theme.surface-2;
+        if !root.card.has-picture: Text {
+            text: root.card.mono;
+            color: Theme.text-3;
+            font-family: Theme.display-font;
+            font-size: root.tall ? 44px : 56px;
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        if root.card.has-picture && !root.card.round: Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.card.picture;
+            image-fit: cover;
+        }
+        if root.card.has-picture && root.card.round: Rectangle {
+            width: parent.height * 0.62;
+            height: self.width;
+            border-radius: self.width / 2;
+            clip: true;
+            Image {
+                width: parent.width;
+                height: parent.height;
+                source: root.card.picture;
+                image-fit: cover;
+            }
+        }
+        if root.card.live: Rectangle {
+            x: 14px;
+            y: 14px;
+            width: live-text.preferred-width + 20px;
+            height: 32px;
+            border-radius: 8px;
+            background: Brand.live;
+            live-text := Text {
+                text: "EN DIRECT";
+                color: #FFFFFF;
+                font-family: Theme.ui-font;
+                font-size: 16px;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+        }
+        if root.card.badge != "": Rectangle {
+            x: 14px;
+            y: parent.height - self.height - 14px;
+            width: badge-text.preferred-width + 20px;
+            height: 32px;
+            border-radius: 8px;
+            background: #000000B3;
+            badge-text := Text {
+                text: root.card.badge;
+                color: #FFFFFF;
+                font-family: Theme.ui-font;
+                font-size: 17px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+        }
+    }
+    VerticalLayout {
+        y: root.pic-h + 18px;
+        height: root.height - root.pic-h - 18px;
+        spacing: 4px;
+        alignment: start;
+        Text {
+            text: root.card.title;
+            overflow: elide;
+            color: Theme.text;
+            font-family: Theme.ui-font;
+            font-size: root.tall ? 20px : 22px;
+            font-weight: 600;
+        }
+        if root.card.line1 != "": Text {
+            text: root.card.line1;
+            overflow: elide;
+            color: root.focused ? Theme.text : Theme.text-2;
+            font-family: Theme.ui-font;
+            font-size: 19px;
+            font-weight: 500;
+        }
+        if root.card.line2 != "": Text {
+            text: root.card.line2;
+            overflow: elide;
+            color: Theme.text-3;
+            font-family: Theme.ui-font;
+            font-size: 18px;
+        }
+    }
+}
+
+component ButtonView {
+    in property <PageButton> button;
+    in property <bool> focused;
+    height: 72px;
+    width: row.preferred-width;
+    Rectangle {
+        border-radius: Theme.radius-tile;
+        background: root.focused ? Theme.focus : root.button.primary ? Brand.purple : Theme.surface-2;
+        drop-shadow-offset-y: root.focused ? Theme.shadow-1-y : 0;
+        drop-shadow-blur: root.focused ? Theme.shadow-1-blur : 0;
+        drop-shadow-color: root.focused ? Theme.shadow-1 : transparent;
+    }
+    row := HorizontalLayout {
+        padding-left: 28px;
+        padding-right: 32px;
+        spacing: 16px;
+        if root.button.icon != "": Icon {
+            y: (parent.height - self.height) / 2;
+            data: root.button.icon;
+            filled: root.button.icon == Icons.play || root.button.icon == Icons.star;
+            color: root.focused ? Theme.ground : Theme.text;
+        }
+        Text {
+            text: root.button.label;
+            color: root.focused ? Theme.ground : Theme.text;
+            font-family: Theme.ui-font;
+            font-size: 24px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component TwitchWindow inherits Window {
+    preferred-width: 1920px;
+    preferred-height: 1080px;
+    background: Theme.ground;
+    default-font-family: Theme.ui-font;
+
+    in property <bool> reduce-motion;
+    in property <[NavEntry]> sections;
+    in property <int> section;
+    // Where the focus is: 0 the rail, 1 the buttons, 2 the grid.
+    in property <int> zone;
+    in property <int> button-index;
+    in property <int> grid-index;
+    // The page.
+    in property <string> page-key; // changes when another page shows
+    in property <string> heading;
+    in property <string> info;
+    in property <string> description;
+    in property <bool> has-avatar;
+    in property <image> avatar;
+    in property <bool> live; // the channel shown is live
+    in property <[PageButton]> buttons;
+    in property <string> grid-title;
+    in property <[Card]> cards;
+    in property <bool> tall;
+    in property <bool> busy;
+    in property <string> message; // nothing to show, or why
+    in property <bool> error;
+
+    init => {
+        Theme.reduce-motion = root.reduce-motion;
+    }
+    changed reduce-motion => {
+        Theme.reduce-motion = root.reduce-motion;
+    }
+
+    property <int> columns: root.tall ? Grid.tall-columns : Grid.wide-columns;
+    property <length> card-w: (Grid.content-w - (root.columns - 1) * Grid.gap) / root.columns;
+    property <length> row-h: root.card-w * (root.tall ? 4 / 3 : 9 / 16) + (root.tall ? 76px : 104px) + Grid.gap;
+    property <length> head-h: root.has-avatar ? 210px : 150px + (root.description != "" ? 72px : 0px);
+    property <length> buttons-h: root.buttons.length > 0 ? 112px : 0px;
+    property <length> grid-title-h: root.grid-title != "" ? 64px : 0px;
+    property <length> grid-top: Theme.margin-y + root.head-h + root.buttons-h + root.grid-title-h;
+    property <int> focus-row: root.zone == 2 ? floor(root.grid-index / root.columns) : -1;
+    // Enough to keep the focused row on screen, and the heading for as
+    // long as it fits.
+    property <length> scroll: root.focus-row < 0 ? 0px : max(0px, root.grid-top + (root.focus-row + 1) * root.row-h + 24px - root.height);
+
+    // The rail.
+    Rectangle {
+        x: 0;
+        width: Grid.content-x - 48px;
+        background: Theme.surface-1;
+    }
+    VerticalLayout {
+        x: 40px;
+        y: Theme.margin-y;
+        width: Grid.content-x - 128px;
+        height: root.height - 2 * Theme.margin-y;
+        spacing: 8px;
+        alignment: start;
+        HorizontalLayout {
+            padding-left: 24px;
+            padding-bottom: 40px;
+            spacing: 14px;
+            Rectangle {
+                y: (parent.height - self.height) / 2 - 20px;
+                width: 14px;
+                height: 40px;
+                border-radius: 4px;
+                background: Brand.purple;
+            }
+            Text {
+                text: "Twitch";
+                color: Theme.text;
+                font-family: Theme.display-font;
+                font-size: 44px;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+        }
+        for s[i] in root.sections: NavItem {
+            label: s.label;
+            icon: s.icon;
+            current: i == root.section;
+            focused: root.zone == 0 && i == root.section;
+        }
+    }
+
+    // The page.
+    Rectangle {
+        x: Grid.content-x;
+        width: root.width - Grid.content-x;
+        clip: true;
+        Entrance {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            key: root.page-key;
+            Rectangle {
+                x: 0;
+                y: -root.scroll;
+                width: parent.width;
+                height: parent.height + root.scroll;
+                animate y { duration: Theme.row-scroll; easing: Theme.ease; }
+
+                // Heading.
+                HorizontalLayout {
+                    x: 0;
+                    y: Theme.margin-y;
+                    width: Grid.content-w;
+                    height: root.head-h;
+                    spacing: 32px;
+                    alignment: start;
+                    if root.has-avatar: Rectangle {
+                        y: 0;
+                        width: 160px;
+                        height: 160px;
+                        border-radius: 80px;
+                        border-width: root.live ? 5px : 0px;
+                        border-color: Brand.live;
+                        clip: true;
+                        background: Theme.surface-2;
+                        Image {
+                            width: parent.width;
+                            height: parent.height;
+                            source: root.avatar;
+                            image-fit: cover;
+                        }
+                    }
+                    VerticalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        Text {
+                            text: root.heading;
+                            overflow: elide;
+                            color: Theme.text;
+                            font-family: Theme.display-font;
+                            font-size: 56px;
+                            font-weight: 700;
+                        }
+                        if root.info != "": Text {
+                            text: root.info;
+                            overflow: elide;
+                            color: root.live ? Theme.text : Theme.text-2;
+                            font-size: 26px;
+                            font-weight: 500;
+                        }
+                        if root.description != "": Text {
+                            text: root.description;
+                            wrap: word-wrap;
+                            max-height: 72px;
+                            overflow: elide;
+                            color: Theme.text-3;
+                            font-size: 22px;
+                        }
+                    }
+                }
+
+                // Buttons.
+                HorizontalLayout {
+                    x: 0;
+                    y: Theme.margin-y + root.head-h;
+                    height: 72px;
+                    spacing: 20px;
+                    alignment: start;
+                    for b[i] in root.buttons: ButtonView {
+                        button: b;
+                        focused: root.zone == 1 && i == root.button-index;
+                    }
+                }
+
+                if root.grid-title != "": Text {
+                    x: 0;
+                    y: Theme.margin-y + root.head-h + root.buttons-h;
+                    text: root.grid-title;
+                    color: Theme.text-2;
+                    font-family: Theme.display-font;
+                    font-size: 30px;
+                    font-weight: 600;
+                }
+
+                // The grid.
+                for c[i] in root.cards: CardView {
+                    x: mod(i, root.columns) * (root.card-w + Grid.gap);
+                    y: root.grid-top + floor(i / root.columns) * root.row-h;
+                    width: root.card-w;
+                    card: c;
+                    tall: root.tall;
+                    focused: root.zone == 2 && i == root.grid-index;
+                }
+
+                if root.cards.length == 0 && (root.busy || root.message != ""): HorizontalLayout {
+                    x: 0;
+                    y: root.grid-top + 24px;
+                    width: Grid.content-w;
+                    spacing: 20px;
+                    alignment: start;
+                    if root.busy: ActivityIndicator {
+                        y: (parent.height - self.height) / 2;
+                    }
+                    Text {
+                        text: root.busy ? "Chargement…" : root.message;
+                        wrap: word-wrap;
+                        color: root.error ? Theme.danger : Theme.text-2;
+                        font-size: 26px;
+                    }
+                }
+            }
+        }
+    }
+
+    // What the keys do here, on the ground, over what scrolls.
+    Rectangle {
+        x: Grid.content-x;
+        y: root.height - Theme.margin-y - 8px;
+        width: root.width - Grid.content-x;
+        height: Theme.margin-y + 8px;
+        background: Theme.ground;
+    }
+    HorizontalLayout {
+        x: Grid.content-x;
+        y: root.height - Theme.margin-y + 2px;
+        height: 36px;
+        spacing: 40px;
+        alignment: start;
+        Hint {
+            key: "OK";
+            label: root.zone == 2 && !root.tall ? "Ouvrir la chaîne" : "Choisir";
+        }
+        if root.zone == 2 && !root.tall: Hint {
+            icon: Icons.play;
+            label: "Regarder tout de suite";
+        }
+    }
+}

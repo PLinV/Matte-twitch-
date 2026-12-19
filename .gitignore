@@ -1,0 +1,5 @@
+/target
+/dist
+/shots
+/payload-*.tar.zst
+/manifest-*.json
