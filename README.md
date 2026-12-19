@@ -38,10 +38,15 @@ défilent en dessous.
 Les lives et les vidéos passent par le lecteur de Matte (HLS, H.264), avec son écran,
 ses commandes et son panneau Infos.
 
-**Qualité** (sur la page d'une chaîne) : Auto, 720p ou 480p, gardée sur la box pour tous
-les lives et les vidéos. En Auto, l'appli donne au lecteur toutes les qualités d'un live ou
-d'une vidéo ; en 720p ou 480p, directement la playlist de cette qualité. La source d'un live en 1080p60
-demande environ 8,4 Mb/s, 720p environ 4 Mb/s et 480p environ 1,5 Mb/s.
+**Qualité** (sur la page d'une chaîne) : Auto, Source, 1080p, 720p, 480p, 360p ou 160p, gardée
+sur la box pour tous les lives et les vidéos. En Auto, l'appli donne au lecteur toutes les
+qualités d'un live ou d'une vidéo ; sinon, directement la playlist de cette qualité : la
+meilleure de la chaîne pour Source, la meilleure qui ne dépasse pas cette hauteur pour les
+autres (ou la plus petite qu'a la chaîne). La source d'un live en 1080p60 demande environ
+8,4 Mb/s, 720p environ 4 Mb/s, 480p environ 1,5 Mb/s et 160p moins de 0,3 Mb/s.
+
+Une vidéo réservée aux abonnés de la chaîne, ou que Twitch ne montre pas dans le pays de la
+box, le dit au lieu de laisser le lecteur échouer.
 
 Une vidéo à revoir reprend là où on l'avait laissée (sauf près de son début ou de sa fin) ;
 l'appli garde la position des 200 dernières vidéos regardées.
@@ -83,6 +88,18 @@ vidéo et donne au lecteur la playlist HLS de `usher.ttvnw.net`. C'est ce que fo
 streamlink et les autres lecteurs tiers. Ce n'est pas l'API officielle (Helix) : Twitch peut
 la changer sans prévenir. Le jeton est public et ne dure que quelques minutes. Twitch ne
 l'accepte que dans l'adresse, donc il apparaît dans le panneau Infos du lecteur.
+
+Ce que l'appli encaisse sans mise à jour :
+
+- **Twitch change l'identifiant (Client-ID) de son lecteur web** : s'il refuse celui de
+  l'appli, elle relit celui que donne la page de twitch.tv et continue avec.
+- **Un refus passager** (réseau coupé, Twitch surchargé) : la demande est refaite une fois.
+- **Twitch refuse le jeton de lecture pour un type de lecteur** : l'appli le demande pour le
+  suivant (intégré, site, fenêtre détachée).
+
+Ce qu'elle n'encaisse pas : un changement des champs de l'API GraphQL, ou une vérification
+d'intégrité (Client-Integrity) exigée sans compte. Il faudrait alors une mise à jour de
+l'appli.
 
 ## L'appli dans Matte
 
