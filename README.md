@@ -57,7 +57,8 @@ l'appli garde la position des 200 dernières vidéos regardées.
 >
 > - [`fix/hls-reload`](https://github.com/PLinV/Matte/tree/fix/hls-reload), le lecteur :
 >   un live ne saccade plus quand le réseau suit (la playlist est relue au rythme de ses
->   segments de 2 s, avec 10 s d'avance) et continue à travers les pubs ; en Auto, un live
+>   segments de 2 s, avec 10 s d'avance), reprend après une pub (voir plus bas), et une chaîne
+>   en MP4 fragmenté (une partie des lives Twitch) s'ouvre au lieu de charger sans fin ; en Auto, un live
 >   comme une vidéo à revoir baisse de qualité par lui-même quand le débit manque. Une
 >   vidéo à revoir a sa durée, sa barre de progression, on y avance ou recule où on veut,
 >   un passage dont Twitch coupe le son pendant la lecture n'est plus sauté, et la durée
@@ -96,6 +97,14 @@ Ce que l'appli encaisse sans mise à jour :
 - **Un refus passager** (réseau coupé, Twitch surchargé) : la demande est refaite une fois.
 - **Twitch refuse le jeton de lecture pour un type de lecteur** : l'appli le demande pour le
   suivant (intégré, site, fenêtre détachée).
+
+**Les pubs.** Twitch insère ses pubs dans la playlist d'un live, avec leur propre format
+d'image et leurs propres temps, que le lecteur de Matte ne peut pas enchaîner avec le live.
+Il les laisse donc de côté : l'image s'arrête le temps de la pub, moins ce qui était déjà
+chargé d'avance, puis le live reprend. L'appli demande le jeton du lecteur intégré, que
+Twitch laisse en général entrer sans pub ; avec celui de la page twitch.tv, environ un live
+populaire sur deux commence par une pub. Essayé dans la VM de Matte avec ce dernier : la pub
+est sautée, puis le live s'affiche à 30 images/s.
 
 Ce qu'elle n'encaisse pas : un changement des champs de l'API GraphQL, ou une vérification
 d'intégrité (Client-Integrity) exigée sans compte. Il faudrait alors une mise à jour de

@@ -7,7 +7,8 @@
 //! The window is drawn once by Slint's software renderer at 1920x1080,
 //! with made-up channels (never real ones, nothing reaches Twitch), and
 //! written as a PNG. `--page` is `home`, `home-empty`, `live`, `games`,
-//! `game`, `search`, `search-empty`, `channel` or `channel-offline`; `--keys down,right`
+//! `game`, `search`, `search-empty`, `channel`, `channel-long` (a title and a
+//! description too long for their place) or `channel-offline`; `--keys down,right`
 //! presses those keys first.
 
 use crate::twitch::{Channel, ChannelPage, Game, Stream, Video};
@@ -163,18 +164,30 @@ fn channel(app: &mut App, live: bool) -> ChannelPage {
             }
         })
         .collect();
-    let stream = streams(app, 0).into_iter().next().filter(|_| live);
+    let mut stream = streams(app, 0).into_iter().next().filter(|_| live);
+    let long = app_page_is_long();
+    let mut description = "Des speedruns tous les soirs, des jeux indés le week-end.".to_string();
+    if long {
+        if let Some(s) = stream.as_mut() {
+            s.title = "100 000 RÉCOLTÉS POUR L'ASSO  JOUR 13 DU MARATHON  50 % DU JEU  DEMAIN ON LE FINIT - Celeste #13".into();
+        }
+        description = "Salut, moi c'est Lumen, je fais des speedruns tous les soirs et des jeux indés le week-end. Viens dire bonjour, on est bien ici, et on parle de tout.".into();
+    }
     ChannelPage {
         channel: Channel {
             login: "lumen".into(),
             name: "Lumen".into(),
-            description: "Des speedruns tous les soirs, des jeux indés le week-end.".into(),
+            description,
             avatar: "demo://avatar/0".into(),
             followers: 412_000,
             live: stream,
         },
         videos,
     }
+}
+
+fn app_page_is_long() -> bool {
+    args().is_some_and(|r| r.page == "channel-long")
 }
 
 /// Put the asked page on screen, with made-up content.
@@ -203,7 +216,7 @@ pub fn stage(app: &mut App, run: &Run) {
         "live" => Some(Place::Live),
         "games" => Some(Place::Games),
         "search" | "search-empty" => Some(Place::Search),
-        "channel" | "channel-offline" => Some(Place::Channel { login: "lumen".into() }),
+        "channel" | "channel-long" | "channel-offline" => Some(Place::Channel { login: "lumen".into() }),
         "game" => Some(Place::Game { name: "Celeste".into(), display: "Celeste".into() }),
         _ => None,
     };
@@ -255,7 +268,7 @@ pub fn stage(app: &mut App, run: &Run) {
                     Row { title: "Chaînes".into(), items: vec![Item::Channel(off), Item::Channel(off2)] },
                 ])
             }
-            _ => Content::Channel(channel(app, run.page == "channel")),
+            _ => Content::Channel(channel(app, run.page != "channel-offline")),
         };
         let serial = app.top().serial;
         app.loaded(serial, content);

@@ -621,10 +621,12 @@ component Browse {
                     vertical-alignment: center;
                 }
             }
+            // A layout leaves wrapped text its preferred height: bounded
+            // here, it is elided.
             Text {
                 text: root.title;
                 wrap: word-wrap;
-                max-height: root.search-page ? 68px : 136px;
+                height: min(self.preferred-height, root.search-page ? 70px : 140px);
                 overflow: elide;
                 color: Theme.text;
                 font-family: Theme.display-font;
@@ -662,10 +664,11 @@ component Browse {
                 color: Theme.text-2;
                 font-size: 24px;
             }
+            // One line above the buttons, two without them.
             if root.text != "": Text {
                 text: root.text;
                 wrap: word-wrap;
-                max-height: 66px;
+                height: min(self.preferred-height, root.buttons.length > 0 ? 28px : 56px);
                 overflow: elide;
                 color: Theme.text-3;
                 font-size: 22px;
