@@ -18,13 +18,15 @@ matte-sdk = { git = "https://github.com/RichardDorian/Matte", rev = "e878b8255f0
 matte-http = { git = "https://github.com/RichardDorian/Matte", rev = "e878b8255f00fbe69d7d6d4ff3b5ca0d359cd8be" }
 # The UI draws with Slint's software renderer into the shell's buffers
 # (src/platform.rs): the same version as Matte.
-slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "renderer-software", "software-renderer-path"] }
+slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "renderer-software", "software-renderer-path", "unstable-fontique-012"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 log = "0.4"
 # Not used directly: loads fontconfig at run time in Slint's font stack
 # instead of linking it (the container has no fontconfig).
 fontique = { version = "0.12", default-features = false, features = ["fontconfig-dlopen"] }
+# The box's CJK font, mapped from its file (src/fonts.rs).
+memmap2 = "0.9"
 # Thumbnails, avatars and box art are fetched and decoded by the app.
 image = { version = "0.25", default-features = false, features = ["webp", "jpeg", "png"] }
 

@@ -12,6 +12,7 @@
 //! the UI thread with `slint::invoke_from_event_loop`.
 
 mod follows;
+mod fonts;
 mod headless;
 mod pictures;
 mod platform;
@@ -203,6 +204,7 @@ fn main() {
             }
         },
     };
+    fonts::load();
     let ui = TwitchWindow::new().expect("window");
     ui.set_reduce_motion(false);
     let m_buttons = Rc::new(VecModel::default());

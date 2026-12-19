@@ -2314,6 +2314,7 @@ dependencies = [
  "matte-app-build",
  "matte-http",
  "matte-sdk",
+ "memmap2",
  "serde",
  "serde_json",
  "slint",
