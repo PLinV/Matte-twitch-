@@ -96,7 +96,7 @@ jobs:
           pattern: matte-twitch-payload-*
           merge-multiple: true
       - uses: oras-project/setup-oras@v2
-      - uses: sigstore/cosign-installer@v4
+      - uses: sigstore/cosign-installer@v4.1.4
         with:
           cosign-release: v3.1.3
       - uses: dtolnay/rust-toolchain@stable
