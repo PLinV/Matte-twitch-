@@ -3,8 +3,7 @@
 #
 # Format 2 (Matte decisions 0035 and 0036): Twitch is a sandboxed app, an
 # OCI artifact on ghcr.io (the App Store installs its `latest` tag), signed
-# with cosign. Not published yet: the key below is still to make (README.md,
-# "La publier"). A box refuses an app without a key.
+# with cosign (README.md, "La publier").
 
 format = 2
 name = "Twitch pour Matte"
@@ -22,9 +21,10 @@ mono = "Tw"
 icon = "banner.png"
 screenshots = ["docs/screenshots/home.png", "docs/screenshots/live.png", "docs/screenshots/channel.png", "docs/screenshots/resume.png"]
 categories = ["video"]
-# The public half of the release key (cosign.pub), once there is one:
-# keys = [{ id = "2026-12", pem = """
-# -----BEGIN PUBLIC KEY-----
-# ...
-# -----END PUBLIC KEY-----
-# """ }]
+# The public half of the release key: tools/publish.sh signs with the other one.
+keys = [{ id = "2026-12", pem = """
+-----BEGIN PUBLIC KEY-----
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEs8N8n5ZZKSw4L1bMGPp7sJXdDEmU
+UduTIMchYbRk1+10/gddcgJXFFTNmsHI9zepmfM/Y0CSzyQ8fCYg9tL4AQ==
+-----END PUBLIC KEY-----
+""" }]

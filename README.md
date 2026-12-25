@@ -223,23 +223,7 @@ avec elle.
 
 ## La publier
 
-Tout est prêt sauf la clé de signature, qui n'est pas encore créée : l'appli n'est donc pas
-encore installable depuis l'App Store. À faire une seule fois :
-
-1. Créer la clé avec [cosign](https://github.com/sigstore/cosign) : `cosign generate-key-pair`.
-   `cosign.key` et son mot de passe signent toutes les versions : les garder en lieu sûr, hors du
-   dépôt.
-2. Les donner au dépôt :
-
-   ```sh
-   gh secret set COSIGN_PRIVATE_KEY < cosign.key
-   gh secret set COSIGN_PASSWORD
-   ```
-
-3. Mettre le contenu de `cosign.pub` dans `keys`, à la fin de `matte-repo.toml`.
-4. Après la première version, rendre le paquet `matte-twitch` public dans ses réglages sur GitHub.
-
-Puis, pour chaque version : la même dans `Cargo.toml`, `manifest.json` et `CHANGELOG.md`, et une
+Pour chaque version : la même dans `Cargo.toml`, `manifest.json` et `CHANGELOG.md`, et une
 étiquette :
 
 ```sh
@@ -250,6 +234,12 @@ git push origin v0.1.0
 `.github/workflows/release.yml` construit alors les deux paquets, les pousse signés sur
 `ghcr.io/plinv/matte-twitch` et crée la release GitHub. Il s'arrête avant de publier si la clé
 n'est pas celle de `matte-repo.toml`, que les box refuseraient.
+
+La clé de signature a été créée une fois avec [cosign](https://github.com/sigstore/cosign)
+(`cosign generate-key-pair`). Sa partie publique est dans `keys`, à la fin de `matte-repo.toml` ;
+`cosign.key` et son mot de passe sont dans les secrets `COSIGN_PRIVATE_KEY` et `COSIGN_PASSWORD`
+du dépôt, et ne vont jamais dans git. Pour en changer : ajouter la nouvelle à `keys`, remplacer les
+secrets, puis marquer l'ancienne `revoked = true` si elle a fuité.
 
 Sur la box : **App Store > Dépôts > Ajouter**, et taper `PLinV/Matte-twitch-`.
 
