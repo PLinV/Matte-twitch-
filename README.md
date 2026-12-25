@@ -1,8 +1,8 @@
 # Twitch pour Matte
 
-**Regarder Twitch sur une box [Matte](https://github.com/RichardDorian/Matte) : les lives, les catégories, tes chaînes suivies et leurs vidéos, lus avec le lecteur du système.**
+**Regarder Twitch sur une box [Matte](https://github.com/RichardDorian/Matte) : les lives, les catégories, tes chaînes suivies, leurs vidéos et leurs clips, lus avec le lecteur du système.**
 
-![L'accueil : tes chaînes en grands cercles, celles en direct cerclées de rouge, et Lives populaires, Catégories, Rechercher en dessous](docs/screenshots/home.png)
+![L'accueil : tes chaînes en grands cercles, celles en direct cerclées de rouge, et Reprendre, Lives populaires, Catégories, Rechercher en dessous](docs/screenshots/home.png)
 
 > [!WARNING]
 > Essayée contre le vrai Twitch et dans la VM QEMU de Matte, pas encore sur une vraie box.
@@ -18,6 +18,8 @@
 | Lives populaires : le live sélectionné en grand, des rangées par catégorie | La page d'une chaîne : son live, Suivre, ses vidéos |
 | ![Les catégories : la jaquette de la catégorie sélectionnée, les rangées de jaquettes](docs/screenshots/games.png) | ![Une rangée plus bas : le bandeau suit la sélection](docs/screenshots/live-row.png) |
 | Les catégories | Le bandeau suit la sélection, rangée après rangée |
+| ![La page Reprendre : la vidéo sélectionnée en grand avec l'endroit où elle reprend, et une barre de progression sur chaque carte](docs/screenshots/resume.png) | ![Une catégorie : le bouton Langue au-dessus de ses lives](docs/screenshots/game.png) |
+| Reprendre : les vidéos commencées, avec leur progression | Une catégorie, avec le choix de la langue de ses lives |
 
 L'accueil reprend l'esprit de l'écran "Qui regarde ?" de l'appli Jellyfin : une lumière
 douce venue du haut, un grand titre, de grands cercles et des boutons en pilule. Les autres
@@ -26,17 +28,27 @@ en haut (son image en fond, son titre, sa chaîne, ses spectateurs) et des rang�
 défilent en dessous.
 
 - **L'accueil** : les chaînes que tu suis en grands cercles (cerclées de rouge quand elles
-  sont en direct, celles-là d'abord), "Ajouter une chaîne", puis trois boutons :
-  Lives populaires, Catégories, Rechercher. Les chaînes suivies sont gardées sur la box,
+  sont en direct, celles-là d'abord), "Ajouter une chaîne", puis des boutons :
+  Reprendre (quand une vidéo est commencée), Lives populaires, Catégories, Rechercher. Les chaînes suivies sont gardées sur la box,
   sans compte Twitch. Une chaîne que Twitch ne connaît plus (renommée, fermée) reste là,
   marquée "Introuvable" : sa page permet de ne plus la suivre.
+- **Reprendre** : les vidéos commencées, la dernière regardée d'abord, avec une barre qui dit où
+  on en est. Les dix dernières sont aussi dans une rangée "Reprendre" sur l'accueil de Matte :
+  OK dessus relance la vidéo directement.
 - **Lives populaires** : le top du moment, puis une rangée par catégorie parmi les plus regardées.
 - **Catégories** : les jeux et catégories les plus regardés ; une catégorie montre ses lives,
   les plus regardés puis ceux à découvrir.
+- **Langue** (sur Lives populaires et dans une catégorie) : toutes, français, anglais, espagnol,
+  allemand, italien, portugais ou japonais. Le choix est gardé sur la box.
 - **Rechercher** : une barre de recherche en haut à droite de chaque page (flèche du haut),
   et une grande barre sur la page Rechercher. OK ouvre le clavier de Matte ; on cherche une
-  chaîne par son nom ou son adresse twitch.tv, et les chaînes en direct viennent d'abord.
-- **La page d'une chaîne** : Regarder le live, Suivre, Qualité, et ses vidéos récentes à revoir.
+  chaîne par son nom ou son adresse twitch.tv, ou une catégorie. Les chaînes en direct viennent
+  d'abord, sauf si on a écrit le nom exact d'une catégorie.
+- **La page d'une chaîne** : Regarder le live, Suivre, Qualité, ses vidéos récentes à revoir et
+  ses clips les plus vus du mois. Hors direct, elle annonce le prochain live si la chaîne a
+  rempli son programme.
+
+Un live dit depuis combien de temps il dure.
 
 Une page laissée à l'écran se met à jour toutes les deux minutes, et au retour du lecteur ; la
 sélection reste sur la même carte. Si Twitch ne répond pas, la page garde ce qu'elle montrait,
@@ -55,8 +67,13 @@ autres (ou la plus petite qu'a la chaîne). La source d'un live en 1080p60 deman
 Une vidéo réservée aux abonnés de la chaîne, ou que Twitch ne montre pas dans le pays de la
 box, le dit au lieu de laisser le lecteur échouer.
 
+Un clip est un fichier d'une seule qualité, qui ne s'adapte pas au débit : en Auto, l'appli
+prend le 720p.
+
 Une vidéo à revoir reprend là où on l'avait laissée (sauf près de son début ou de sa fin) ;
-l'appli garde la position des 200 dernières vidéos regardées.
+l'appli garde la position des 200 dernières vidéos regardées. Ses chapitres (un par jeu ou
+catégorie) sont sur la barre du lecteur, et une petite image montre l'endroit visé quand on
+avance ou recule. Quand Twitch tarde à les donner, la vidéo part sans eux.
 
 > [!NOTE]
 > Ce qui suit dépend de Matte. Les changements de deux branches de PLinV/Matte ne sont
@@ -88,7 +105,8 @@ l'appli garde la position des 200 dernières vidéos regardées.
 | Lecture | Sur un live, ou les boutons de sa chaîne : le regarder tout de suite |
 | Retour | Page précédente ; annule un lancement ; sur l'accueil, quitte l'appli |
 
-Un lien `twitch:<chaîne>` ou `twitch://channel/<chaîne>` ouvre directement la page de la chaîne.
+Un lien `twitch:<chaîne>` ou `twitch://channel/<chaîne>` ouvre directement la page de la chaîne,
+et `twitch:video/<numéro>` lance une vidéo.
 
 ## Comment elle parle à Twitch
 
@@ -134,7 +152,12 @@ est sautée, puis le live s'affiche à 30 images/s.
   chaque qualité de ces chaînes sa propre section d'initialisation, que le lecteur ne peut
   pas prendre en route. Si le débit baisse ensuite, ça saccade : choisir 720p ou 480p.
   Les lives en MPEG-TS, eux, changent de qualité en cours de lecture.
+- **Au départ, il faut d'abord charger un morceau entier** (10 s de film pour une vidéo à
+  revoir) : l'écran reste noir pendant ce temps. Avec 0,5 Mo/s, une vidéo en 1080p60 reprise en
+  cours de route a mis entre 20 et 26 s à s'afficher ; une qualité plus basse a moins à charger.
 - Un live est joint 10 s avant son direct : il a plus de retard que sur twitch.tv.
+- Pas de chat : le lecteur de Matte prend tout l'écran, une appli ne peut rien montrer à côté.
+- Pas d'alerte quand une chaîne suivie passe en direct : l'appli ne tourne pas une fois fermée.
 - Les emojis des titres sont enlevés : les polices de Matte n'en ont pas.
 - **Matte change la façon d'ouvrir les applis** (les "intents", sur sa branche principale
   depuis le 25 décembre 2026, dans aucune version publiée pour l'instant). L'appli est faite
@@ -147,9 +170,13 @@ est sautée, puis le live s'affiche à 30 images/s.
 - L'appli passe par l'API du lecteur web de Twitch, pas par l'API officielle. Elle ne
   tient pas sans mise à jour si Twitch change les champs de cette API, ou s'il exige une
   vérification d'intégrité (Client-Integrity) sans compte.
-- Sans compte Twitch : pas de connexion, pas de chat, les chaînes suivies ne sont gardées
-  que sur la box. Les vidéos réservées aux abonnés et celles bloquées dans le pays de la
+- Sans compte Twitch : pas de connexion, les chaînes suivies ne sont gardées que sur la box et
+  celles d'un compte Twitch ne peuvent pas être importées. Les vidéos réservées aux abonnés et celles bloquées dans le pays de la
   box ne se lisent pas (l'appli le dit).
+- Les listes ont une fin (24 lives populaires, 48 par catégorie, 40 vidéos par chaîne) : Twitch
+  refuse d'en donner la suite sans vérification d'intégrité.
+- Certaines vidéos n'ont pas de chapitres ou d'images d'aperçu : Twitch ne les donne pas pour
+  toutes.
 - Le jeton de lecture apparaît dans l'adresse montrée par le panneau Infos du lecteur. Il
   est public et ne dure que quelques minutes.
 
@@ -163,8 +190,9 @@ est sautée, puis le live s'affiche à 30 images/s.
 
 C'est une appli en bac à sable (décisions 0035 à 0040 de Matte), comme
 [Jellyfin](https://github.com/DimMarr/matte-jellyfin) : un conteneur à elle, avec seulement
-le réseau (`"permissions": ["network"]`) et son dossier `/data`, où elle garde les chaînes
-suivies (`follows.json`). Son interface est en Slint, dessinée avec le système de design de
+le réseau (`"permissions": ["network"]`), son dossier `/data`, où elle garde les chaînes
+suivies, la qualité, la langue et les positions des vidéos, et son dossier `/cache` pour les
+images d'aperçu et celles de l'accueil de Matte. Son interface est en Slint, dessinée avec le système de design de
 Matte par le rendu logiciel dans les tampons du shell (`src/platform.rs`, repris de
 Jellyfin).
 
@@ -178,7 +206,7 @@ cargo run -- --headless --page home --shot shots/home.png   # captures, sans box
 
 `--page` peut valoir `home`, `home-empty`, `home-failed`, `live`, `games`, `game`, `search`,
 `search-empty`, `channel`, `channel-offline`, `channel-long` (un titre et une description très
-longs), `channel-missing`, `failed` ou `starting` ; `--keys down,right` appuie d'abord sur ces
+longs), `channel-missing`, `resume`, `failed` ou `starting` ; `--keys down,right` appuie d'abord sur ces
 touches.
 
 Pour la box, liée statiquement (voir `docs/apps/oci-publishing.md` dans Matte) :
