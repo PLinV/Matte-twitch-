@@ -21,7 +21,7 @@ mod previews;
 mod twitch;
 
 use follows::Follows;
-use matte_sdk::Event;
+use matte_sdk::{Event, Intent};
 use pictures::Pictures;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
@@ -568,7 +568,7 @@ impl App {
 
     fn event(&mut self, e: Event) {
         match e {
-            Event::Open(uri) => self.open(uri),
+            Event::Open(intent) => self.open(intent),
             Event::Visible(visible) => {
                 self.visible = visible;
                 self.refresh(REFRESH_BACK);
@@ -600,14 +600,14 @@ impl App {
     /// The start screen, or a link it handles: `twitch:<login>`,
     /// `twitch://channel/<login>`, `twitch:video/<id>`, or a twitch.tv
     /// address.
-    fn open(&mut self, uri: Option<String>) {
+    fn open(&mut self, intent: Intent) {
         if self.stack.is_empty() {
             self.go_home();
             // It may have been closed before Home had the last video.
             self.publish_begun();
         }
         self.starting = None;
-        let Some(uri) = uri else { return self.show() };
+        let Intent::Uri(uri) = intent else { return self.show() };
         let rest = uri.trim_start_matches("twitch:").trim_start_matches("//").trim_start_matches("channel/");
         if let Some(id) = twitch::as_video(rest) {
             return self.watch_id(id);
@@ -1921,7 +1921,7 @@ mod tests {
         for e in [Event::Visible(true), Event::Action("ok".into()), Event::Text(Some("a".into()))] {
             a.event(e);
         }
-        a.event(Event::Open(None));
+        a.event(Event::Open(Intent::Launch));
         assert!(a.on_home());
     }
 
@@ -2183,9 +2183,12 @@ mod tests {
     fn a_link_to_the_page_on_screen_adds_none() {
         let (_ui, mut a) = app(&[]);
         for uri in ["twitch:a", "twitch://channel/a", "https://www.twitch.tv/a", "https://www.twitch.tv/videos/1"] {
-            a.open(Some(uri.into()));
+            a.open(Intent::Uri(uri.into()));
         }
         assert_eq!(a.stack.len(), 2);
+        a.open(Intent::Uri("https://www.twitch.tv/directory".into()));
+        a.open(Intent::Launch);
+        assert_eq!(a.stack.len(), 2, "nothing the app shows: the page stays");
     }
 
     #[test]
