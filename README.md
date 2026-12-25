@@ -112,7 +112,8 @@ avance ou recule. Quand Twitch tarde à les donner, la vidéo part sans eux.
 | Retour | Page précédente ; annule un lancement ; sur l'accueil, quitte l'appli |
 
 Un lien `twitch:<chaîne>` ou `twitch://channel/<chaîne>` ouvre directement la page de la chaîne,
-et `twitch:video/<numéro>` lance une vidéo.
+et `twitch:video/<numéro>` lance une vidéo. L'appli ouvre aussi les adresses twitch.tv d'une chaîne
+ou d'une vidéo que lui envoie une autre appli.
 
 ## Comment elle parle à Twitch
 
@@ -165,11 +166,9 @@ est sautée, puis le live s'affiche à 30 images/s.
 - Pas de chat : le lecteur de Matte prend tout l'écran, une appli ne peut rien montrer à côté.
 - Pas d'alerte quand une chaîne suivie passe en direct : l'appli ne tourne pas une fois fermée.
 - Les emojis des titres sont enlevés : les polices de Matte n'en ont pas.
-- **Matte change la façon d'ouvrir les applis** (les "intents", sur sa branche principale
-  depuis le 25 décembre 2026, dans aucune version publiée pour l'instant). L'appli est faite
-  pour les versions publiées, jusqu'à la 0.3.1-beta.1 ; pour celle qui aura les intents, il
-  faudra la recompiler avec le nouveau SDK, passer son manifeste en version 2 et publier une
-  icône et une bannière.
+- **Cette version demande un Matte plus récent que la 0.3.1-beta.1** : celui où les applis
+  s'ouvrent par des "intents" (sur sa branche principale depuis le 25 décembre 2026). Un Matte
+  plus ancien refuse de l'installer.
 
 **Ce qui dépend de Twitch**
 

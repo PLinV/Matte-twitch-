@@ -2263,7 +2263,7 @@ dependencies = [
 [[package]]
 name = "matte-api"
 version = "0.0.0-dev"
-source = "git+https://github.com/RichardDorian/Matte?rev=e878b8255f00fbe69d7d6d4ff3b5ca0d359cd8be#e878b8255f00fbe69d7d6d4ff3b5ca0d359cd8be"
+source = "git+https://github.com/RichardDorian/Matte?rev=24b43a97aa9189ed780a93536fab8c1edf67960c#24b43a97aa9189ed780a93536fab8c1edf67960c"
 dependencies = [
  "libc",
  "log",
@@ -2274,15 +2274,17 @@ dependencies = [
 [[package]]
 name = "matte-app-build"
 version = "0.0.0-dev"
-source = "git+https://github.com/RichardDorian/Matte?rev=e878b8255f00fbe69d7d6d4ff3b5ca0d359cd8be#e878b8255f00fbe69d7d6d4ff3b5ca0d359cd8be"
+source = "git+https://github.com/RichardDorian/Matte?rev=24b43a97aa9189ed780a93536fab8c1edf67960c#24b43a97aa9189ed780a93536fab8c1edf67960c"
 dependencies = [
+ "matte-i18n",
+ "rspolib",
  "slint-build",
 ]
 
 [[package]]
 name = "matte-http"
 version = "0.0.0-dev"
-source = "git+https://github.com/RichardDorian/Matte?rev=e878b8255f00fbe69d7d6d4ff3b5ca0d359cd8be#e878b8255f00fbe69d7d6d4ff3b5ca0d359cd8be"
+source = "git+https://github.com/RichardDorian/Matte?rev=24b43a97aa9189ed780a93536fab8c1edf67960c#24b43a97aa9189ed780a93536fab8c1edf67960c"
 dependencies = [
  "aes",
  "cbc",
@@ -2293,9 +2295,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "matte-i18n"
+version = "0.0.0-dev"
+source = "git+https://github.com/RichardDorian/Matte?rev=24b43a97aa9189ed780a93536fab8c1edf67960c#24b43a97aa9189ed780a93536fab8c1edf67960c"
+dependencies = [
+ "rspolib",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "matte-sdk"
 version = "0.0.0-dev"
-source = "git+https://github.com/RichardDorian/Matte?rev=e878b8255f00fbe69d7d6d4ff3b5ca0d359cd8be#e878b8255f00fbe69d7d6d4ff3b5ca0d359cd8be"
+source = "git+https://github.com/RichardDorian/Matte?rev=24b43a97aa9189ed780a93536fab8c1edf67960c#24b43a97aa9189ed780a93536fab8c1edf67960c"
 dependencies = [
  "libc",
  "log",
@@ -4205,6 +4216,15 @@ name = "unicode-linebreak"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3b09c83c3c29d37506a3e260c08c03743a6bb66a9cd432c6934ab501a190571f"
+
+[[package]]
+name = "unicode-normalization"
+version = "0.1.26"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75cd3fb03d5288b3ba9a1ee103ac7e9cbb59f0b03d64f8ddfcc04dd42758a85d"
+dependencies = [
+ "tinyvec",
+]
 
 [[package]]
 name = "unicode-script"
