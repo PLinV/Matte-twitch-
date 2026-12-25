@@ -9,10 +9,10 @@
 //! written as a PNG. `--page` is `home`, `home-empty`, `live`, `games`,
 //! `game`, `search`, `search-empty`, `channel`, `channel-long` (a title and a
 //! description too long for their place), `channel-offline`,
-//! `channel-missing` (one Twitch doesn't know), `home-failed`, `failed` or
-//! `starting`; `--keys down,right` presses those keys first.
+//! `channel-missing` (one Twitch doesn't know), `resume`, `home-failed`,
+//! `failed` or `starting`; `--keys down,right` presses those keys first.
 
-use crate::twitch::{Channel, ChannelPage, Game, Stream, Video};
+use crate::twitch::{Channel, ChannelPage, Clip, Game, Stream, Video};
 use crate::{App, Content, Item, Place, Row, TwitchWindow};
 use slint::platform::software_renderer::{MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType};
 use slint::platform::{Platform, WindowAdapter};
@@ -109,7 +109,16 @@ fn streams(app: &mut App, skip: usize) -> Vec<Stream> {
             let (thumbnail, avatar_url) = (format!("demo://thumb/{i}"), format!("demo://avatar/{i}"));
             thumb(app, &thumbnail, i as u8);
             avatar(app, &avatar_url, i as u8 + 3);
-            Stream { login: n.to_lowercase(), name: n.to_string(), title: t.to_string(), game: g.to_string(), viewers: *v, thumbnail, avatar: avatar_url }
+            Stream {
+                login: n.to_lowercase(),
+                name: n.to_string(),
+                title: t.to_string(),
+                game: g.to_string(),
+                viewers: *v,
+                thumbnail,
+                avatar: avatar_url,
+                started: String::new(),
+            }
         })
         .collect()
 }
@@ -162,6 +171,27 @@ fn channel(app: &mut App, live: bool, long: bool) -> ChannelPage {
                 views: 12_000 - 900 * i as u64,
                 published: format!("2026-12-{:02}T20:00:00Z", 17 - i),
                 thumbnail: t,
+                channel: "Lumen".into(),
+                avatar: "demo://avatar/0".into(),
+            }
+        })
+        .collect();
+    let clips = ["Le saut impossible", "Fou rire au pire moment", "Record battu d'un dixième", "Le chat prend la manette"]
+        .iter()
+        .enumerate()
+        .map(|(i, title)| {
+            let t = format!("demo://clip/{i}");
+            thumb(app, &t, i as u8 + 1);
+            Clip {
+                slug: i.to_string(),
+                title: title.to_string(),
+                game: "Celeste".into(),
+                seconds: 28 + 7 * i as u64,
+                views: 8_400 / (i as u64 + 1),
+                created: format!("2026-12-{:02}T21:00:00Z", 16 - i),
+                thumbnail: t,
+                channel: "Lumen".into(),
+                avatar: "demo://avatar/0".into(),
             }
         })
         .collect();
@@ -184,11 +214,16 @@ fn channel(app: &mut App, live: bool, long: bool) -> ChannelPage {
             missing: false,
         },
         videos,
+        clips,
+        next: None,
     }
 }
 
 /// Put the asked page on screen, with made-up content.
 pub fn stage(app: &mut App, run: &Run) {
+    if run.page != "home-empty" {
+        app.positions = [("0", 7_800_000), ("4", 2_100_000), ("2", 9_000_000)].map(|(id, ms)| (id.to_string(), ms)).to_vec();
+    }
     app.go_home();
     let home = if run.page == "home-empty" {
         Vec::new()
@@ -216,6 +251,7 @@ pub fn stage(app: &mut App, run: &Run) {
         "search" | "search-empty" => Some(Place::Search),
         "channel" | "channel-long" | "channel-offline" => Some(Place::Channel { login: "lumen".into() }),
         "channel-missing" => Some(Place::Channel { login: "zephyr".into() }),
+        "resume" => Some(Place::Resume),
         "failed" => Some(Place::Live),
         "starting" => Some(Place::Channel { login: "lumen".into() }),
         "game" => Some(Place::Game { name: "Celeste".into(), display: "Celeste".into() }),
@@ -256,6 +292,11 @@ pub fn stage(app: &mut App, run: &Run) {
                     Row { title: "Populaires aussi".into(), items: g[9..].iter().cloned().map(Item::Game).collect() },
                 ])
             }
+            Place::Resume => {
+                let videos = channel(app, false, false).videos;
+                let begun = ["2", "4", "0"].iter().filter_map(|id| videos.iter().find(|v| v.id == *id).cloned().map(Item::Video)).collect();
+                Content::Rows(vec![Row { title: "Reprendre la lecture".into(), items: begun }])
+            }
             Place::Search => {
                 let live = channel(app, true, false).channel;
                 let a = "demo://avatar/off/0".to_string();
@@ -272,6 +313,7 @@ pub fn stage(app: &mut App, run: &Run) {
                 Content::Rows(vec![
                     Row { title: "En direct".into(), items: vec![Item::Channel(live)] },
                     Row { title: "Chaînes".into(), items: vec![Item::Channel(off), Item::Channel(off2)] },
+                    Row { title: "Catégories".into(), items: games(app).into_iter().skip(10).take(3).map(Item::Game).collect() },
                 ])
             }
             _ => Content::Channel(channel(app, run.page != "channel-offline", run.page == "channel-long")),

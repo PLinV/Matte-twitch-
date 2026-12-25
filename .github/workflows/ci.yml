@@ -36,7 +36,7 @@ jobs:
       - run: cargo test
       - name: Screenshots (headless, made-up channels)
         run: |
-          for p in home home-empty home-failed live games game search search-empty channel channel-long channel-offline channel-missing failed starting; do
+          for p in home home-empty home-failed live games game search search-empty channel channel-long channel-offline channel-missing resume failed starting; do
             cargo run --quiet -- --headless --page $p --shot shots/$p.png
           done
       - uses: actions/upload-artifact@v7

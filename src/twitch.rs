@@ -30,6 +30,9 @@ const PLAYER_TYPES: [&str; 3] = ["embed", "site", "popout"];
 const LIMIT: u64 = 4 << 20;
 /// How many videos a channel's page asks for.
 const VIDEOS: usize = 40;
+const CLIPS: usize = 20;
+/// How many categories a search gives.
+const FOUND_GAMES: usize = 12;
 /// First parts of twitch.tv addresses that aren't channels.
 const NOT_CHANNELS: [&str; 10] = ["videos", "directory", "search", "settings", "downloads", "jobs", "turbo", "p", "popout", "embed"];
 
@@ -83,6 +86,8 @@ pub struct Stream {
     pub viewers: u64,
     pub thumbnail: String,
     pub avatar: String,
+    /// ISO 8601, as Twitch gives it.
+    pub started: String,
 }
 
 /// A category (a game, or "Just Chatting").
@@ -120,6 +125,30 @@ pub struct Video {
     /// ISO 8601, as Twitch gives it.
     pub published: String,
     pub thumbnail: String,
+    /// The channel's name and picture.
+    pub channel: String,
+    pub avatar: String,
+}
+
+/// A moment of a live that a viewer cut out.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Clip {
+    pub slug: String,
+    pub title: String,
+    pub game: String,
+    pub seconds: u64,
+    pub views: u64,
+    pub created: String,
+    pub thumbnail: String,
+    pub channel: String,
+    pub avatar: String,
+}
+
+/// The next live of a channel's schedule.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Planned {
+    pub at: String,
+    pub title: String,
 }
 
 /// What a channel's page shows.
@@ -127,6 +156,28 @@ pub struct Video {
 pub struct ChannelPage {
     pub channel: Channel,
     pub videos: Vec<Video>,
+    /// The most watched of the last month.
+    pub clips: Vec<Clip>,
+    pub next: Option<Planned>,
+}
+
+/// What a search gives.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Found {
+    pub channels: Vec<Channel>,
+    pub games: Vec<Game>,
+}
+
+/// A sheet of a video's pictures over time, in reading order.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Storyboard {
+    pub sheets: Vec<String>,
+    pub cols: u64,
+    pub rows: u64,
+    /// Of one picture.
+    pub size: (u64, u64),
+    pub count: u64,
+    pub interval_ms: u64,
 }
 
 /// The most watched lives, and those of the most watched categories, by
@@ -157,7 +208,7 @@ impl Default for Twitch {
 /// The fields of a stream, wherever one is asked for.
 fn stream_fields() -> String {
     format!(
-        "id title viewersCount previewImageURL(width: {w}, height: {h}) \
+        "id title viewersCount createdAt previewImageURL(width: {w}, height: {h}) \
          broadcaster {{ login displayName profileImageURL(width: 70) }} game {{ name displayName }}",
         w = THUMB.0,
         h = THUMB.1
@@ -167,8 +218,21 @@ fn stream_fields() -> String {
 fn user_fields() -> String {
     format!(
         "login displayName description profileImageURL(width: {a}) followers {{ totalCount }} \
-         stream {{ id title viewersCount previewImageURL(width: {w}, height: {h}) game {{ name displayName }} }}",
+         stream {{ id title viewersCount createdAt previewImageURL(width: {w}, height: {h}) game {{ name displayName }} }}",
         a = AVATAR,
+        w = THUMB.0,
+        h = THUMB.1
+    )
+}
+
+fn game_fields() -> String {
+    format!("name displayName viewersCount boxArtURL(width: {w}, height: {h})", w = BOX_ART.0, h = BOX_ART.1)
+}
+
+fn video_fields() -> String {
+    format!(
+        "id title lengthSeconds viewCount publishedAt previewThumbnailURL(width: {w}, height: {h}) \
+         game {{ name displayName }} owner {{ login displayName profileImageURL(width: 70) }}",
         w = THUMB.0,
         h = THUMB.1
     )
@@ -229,6 +293,7 @@ pub fn parse_stream(v: &Value) -> Option<Stream> {
         viewers: n(v, &["viewersCount"]),
         thumbnail: s(v, &["previewImageURL"]),
         avatar: s(v, &["broadcaster", "profileImageURL"]),
+        started: s(v, &["createdAt"]),
     })
 }
 
@@ -248,6 +313,7 @@ pub fn parse_channel(v: &Value) -> Option<Channel> {
         viewers: n(v, &["stream", "viewersCount"]),
         thumbnail: s(v, &["stream", "previewImageURL"]),
         avatar: avatar.clone(),
+        started: s(v, &["stream", "createdAt"]),
     });
     Some(Channel { login, name, description: plain(&s(v, &["description"])), avatar, followers: n(v, &["followers", "totalCount"]), live, missing: false })
 }
@@ -273,7 +339,46 @@ pub fn parse_video(v: &Value) -> Option<Video> {
         views: n(v, &["viewCount"]),
         published: s(v, &["publishedAt"]),
         thumbnail: s(v, &["previewThumbnailURL"]),
+        channel: or(s(v, &["owner", "displayName"]), &s(v, &["owner", "login"])),
+        avatar: s(v, &["owner", "profileImageURL"]),
     })
+}
+
+/// A clip of `channel`.
+fn parse_clip(v: &Value, channel: &Channel) -> Option<Clip> {
+    let slug = s(v, &["slug"]);
+    if slug.is_empty() {
+        return None;
+    }
+    Some(Clip {
+        slug,
+        title: or(plain(&s(v, &["title"])), "Sans titre"),
+        game: or(s(v, &["game", "displayName"]), &s(v, &["game", "name"])),
+        seconds: n(v, &["durationSeconds"]),
+        views: n(v, &["viewCount"]),
+        created: s(v, &["createdAt"]),
+        thumbnail: s(v, &["thumbnailURL"]),
+        channel: channel.name.clone(),
+        avatar: channel.avatar.clone(),
+    })
+}
+
+/// The sharpest of the storyboards at `url`, which `text` describes.
+fn parse_storyboard(url: &str, text: &str) -> Option<Storyboard> {
+    let base = url.rsplit_once('/')?.0;
+    let all: Vec<Value> = serde_json::from_str(text).ok()?;
+    let b = all.iter().max_by_key(|b| n(b, &["width"]))?;
+    let names: Vec<&str> = b["images"].as_array()?.iter().filter_map(Value::as_str).collect();
+    let board = Storyboard {
+        sheets: names.iter().map(|i| format!("{base}/{i}")).collect(),
+        cols: n(b, &["cols"]),
+        rows: n(b, &["rows"]),
+        size: (n(b, &["width"]), n(b, &["height"])),
+        count: n(b, &["count"]),
+        interval_ms: (b["interval"].as_f64()? * 1000.0) as u64,
+    };
+    let usable = board.cols * board.rows * board.interval_ms * board.size.0 * board.size.1 > 0 && !names.iter().any(|n| n.contains('/'));
+    usable.then_some(board)
 }
 
 /// A thumbnail at the size of a full-screen backdrop: Twitch's preview
@@ -322,6 +427,55 @@ pub fn as_login(typed: &str) -> Option<String> {
     };
     let known = !l.is_empty() && l.len() <= 25 && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
     (known && !(path.is_some() && NOT_CHANNELS.contains(&l))).then(|| l.to_string())
+}
+
+/// The video of a twitch.tv address (`/videos/123`), or of the app's own
+/// links (`video/123`).
+pub fn as_video(typed: &str) -> Option<String> {
+    let typed = typed.trim();
+    let id = address(typed).and_then(|p| p.strip_prefix("videos/")).or_else(|| typed.strip_prefix("video/"))?;
+    let id = id.split(['?', '#', '/']).next().unwrap_or_default();
+    is_video(id).then(|| id.to_string())
+}
+
+fn is_video(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 20 && id.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// The language of the lives the viewer wants to see.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Language {
+    /// Twitch's code; none for all of them.
+    code: Option<&'static str>,
+    pub label: &'static str,
+}
+
+impl Language {
+    pub const ALL: [Language; 8] = [
+        Language { code: None, label: "Toutes" },
+        Language { code: Some("FR"), label: "Français" },
+        Language { code: Some("EN"), label: "Anglais" },
+        Language { code: Some("ES"), label: "Espagnol" },
+        Language { code: Some("DE"), label: "Allemand" },
+        Language { code: Some("IT"), label: "Italien" },
+        Language { code: Some("PT"), label: "Portugais" },
+        Language { code: Some("JA"), label: "Japonais" },
+    ];
+
+    pub fn from_label(s: &str) -> Option<Language> {
+        Self::ALL.into_iter().find(|l| l.label == s.trim())
+    }
+
+    /// As Twitch's queries take it: a list, or null.
+    fn asked(self) -> Value {
+        self.code.map(|c| json!([c])).unwrap_or_default()
+    }
+}
+
+impl Default for Language {
+    fn default() -> Self {
+        Self::ALL[0]
+    }
 }
 
 /// The most a picture may be tall, by the viewer's choice.
@@ -513,15 +667,15 @@ impl Twitch {
 
     /// The live channels with the most viewers, and those of the
     /// `categories` most watched categories. One request: one for each category takes seconds.
-    pub fn popular(&self, first: usize, categories: usize, each: usize) -> Result<Popular, Error> {
+    pub fn popular(&self, language: Language, first: usize, categories: usize, each: usize) -> Result<Popular, Error> {
         let q = format!(
-            "query($first: Int!, $categories: Int!, $each: Int!) {{ \
-             streams(first: $first, options: {{ sort: VIEWER_COUNT }}) {{ edges {{ node {{ {f} }} }} }} \
+            "query($languages: [Language!], $first: Int!, $categories: Int!, $each: Int!) {{ \
+             streams(first: $first, options: {{ sort: VIEWER_COUNT, broadcasterLanguages: $languages }}) {{ edges {{ node {{ {f} }} }} }} \
              games(first: $categories, options: {{ sort: VIEWER_COUNT }}) {{ edges {{ node {{ name displayName \
-             streams(first: $each, options: {{ sort: VIEWER_COUNT }}) {{ edges {{ node {{ {f} }} }} }} }} }} }} }}",
+             streams(first: $each, options: {{ sort: VIEWER_COUNT, broadcasterLanguages: $languages }}) {{ edges {{ node {{ {f} }} }} }} }} }} }} }}",
             f = stream_fields()
         );
-        let d = self.query(&q, json!({ "first": first, "categories": categories, "each": each }))?;
+        let d = self.query(&q, json!({ "languages": language.asked(), "first": first, "categories": categories, "each": each }))?;
         let top = nodes(connection(&d, "streams")?).filter_map(parse_stream).collect();
         let games = nodes(&d["games"]).filter_map(|g| Some((parse_game(g)?.display, nodes(&g["streams"]).filter_map(parse_stream).collect()))).collect();
         Ok(Popular { top, categories: games })
@@ -529,22 +683,19 @@ impl Twitch {
 
     /// The categories with the most viewers.
     pub fn top_games(&self, first: usize) -> Result<Vec<Game>, Error> {
-        let q = format!(
-            "query($first: Int!) {{ games(first: $first, options: {{ sort: VIEWER_COUNT }}) {{ edges {{ node {{ name displayName viewersCount boxArtURL(width: {w}, height: {h}) }} }} }} }}",
-            w = BOX_ART.0,
-            h = BOX_ART.1
-        );
+        let q = format!("query($first: Int!) {{ games(first: $first, options: {{ sort: VIEWER_COUNT }}) {{ edges {{ node {{ {} }} }} }} }}", game_fields());
         let d = self.query(&q, json!({ "first": first }))?;
         Ok(nodes(connection(&d, "games")?).filter_map(parse_game).collect())
     }
 
     /// A category's live channels, the most watched first.
-    pub fn game_streams(&self, name: &str, first: usize) -> Result<Vec<Stream>, Error> {
+    pub fn game_streams(&self, name: &str, language: Language, first: usize) -> Result<Vec<Stream>, Error> {
         let q = format!(
-            "query($name: String!, $first: Int!) {{ game(name: $name) {{ streams(first: $first, options: {{ sort: VIEWER_COUNT }}) {{ edges {{ node {{ {} }} }} }} }} }}",
+            "query($name: String!, $languages: [Language!], $first: Int!) {{ game(name: $name) {{ \
+             streams(first: $first, options: {{ sort: VIEWER_COUNT, broadcasterLanguages: $languages }}) {{ edges {{ node {{ {} }} }} }} }} }}",
             stream_fields()
         );
-        let d = self.query(&q, json!({ "name": name, "first": first }))?;
+        let d = self.query(&q, json!({ "name": name, "languages": language.asked(), "first": first }))?;
         Ok(nodes(&d["game"]["streams"]).filter_map(parse_stream).collect())
     }
 
@@ -564,15 +715,22 @@ impl Twitch {
         Ok(out)
     }
 
-    /// Channels whose name matches `text`; the one with exactly that login
-    /// first, if there is one.
-    pub fn search(&self, text: &str) -> Result<Vec<Channel>, Error> {
+    /// Channels and categories whose name matches `text`; the channel with
+    /// exactly that login first, if there is one.
+    pub fn search(&self, text: &str) -> Result<Found, Error> {
         let login = as_login(text);
         // Twitch finds nothing for an address.
         let text = login.as_deref().filter(|_| text.contains('/')).unwrap_or(text);
-        let q = format!("query($q: String!, $first: Int!) {{ searchUsers(userQuery: $q, first: $first) {{ edges {{ node {{ {} }} }} }} }}", user_fields());
-        let found = self.query(&q, json!({ "q": text, "first": 30 })).and_then(|d| Ok(connection(&d, "searchUsers")?.clone()));
-        let mut out: Vec<Channel> = match &found {
+        let q = format!(
+            "query($q: String!, $first: Int!, $games: Int!) {{ searchUsers(userQuery: $q, first: $first) {{ edges {{ node {{ {} }} }} }} \
+             searchCategories(query: $q, first: $games) {{ edges {{ node {{ {} }} }} }} }}",
+            user_fields(),
+            game_fields()
+        );
+        let found = self.query(&q, json!({ "q": text, "first": 30, "games": FOUND_GAMES }));
+        let games: Vec<Game> = found.iter().flat_map(|d| nodes(&d["searchCategories"])).filter_map(parse_game).collect();
+        let found = found.and_then(|d| Ok(connection(&d, "searchUsers")?.clone()));
+        let mut channels: Vec<Channel> = match &found {
             Ok(d) => nodes(d).filter_map(parse_channel).collect(),
             Err(e) => {
                 log::warn!("twitch: search: {e}");
@@ -580,35 +738,107 @@ impl Twitch {
             }
         };
         if let Some(login) = login {
-            if !out.iter().any(|c| c.login == login) {
+            if !channels.iter().any(|c| c.login == login) {
                 if let Ok(mut exact) = self.channels(&[login]) {
-                    out.splice(0..0, exact.drain(..));
+                    channels.splice(0..0, exact.drain(..));
                 }
             }
         }
-        match (found, out.is_empty()) {
-            (Err(e), true) => Err(e),
-            _ => Ok(out),
+        match found {
+            Err(e) if channels.is_empty() && games.is_empty() => Err(e),
+            _ => Ok(Found { channels, games }),
         }
     }
 
-    /// A channel and its latest past broadcasts.
+    /// A channel, its latest past broadcasts, its clips and its next live.
     pub fn channel_page(&self, login: &str) -> Result<Option<ChannelPage>, Error> {
         let q = format!(
-            "query($login: String!, $first: Int!) {{ user(login: $login) {{ {} videos(first: $first, sort: TIME) {{ edges {{ node {{ \
-             id title lengthSeconds viewCount publishedAt previewThumbnailURL(width: {w}, height: {h}) game {{ name displayName }} }} }} }} }} }}",
+            "query($login: String!, $first: Int!, $clips: Int!) {{ user(login: $login) {{ {} \
+             videos(first: $first, sort: TIME) {{ edges {{ node {{ {} }} }} }} \
+             clips(first: $clips, criteria: {{ period: LAST_MONTH, sort: VIEWS_DESC }}) {{ edges {{ node {{ \
+             slug title viewCount durationSeconds createdAt thumbnailURL(width: 480, height: 272) game {{ name displayName }} }} }} }} \
+             channel {{ schedule {{ nextSegment {{ startAt title }} }} }} }} }}",
             user_fields(),
-            w = THUMB.0,
-            h = THUMB.1
+            video_fields()
         );
-        let d = self.query(&q, json!({ "login": login, "first": VIDEOS }))?;
-        let Some(channel) = parse_channel(&d["user"]) else { return Ok(None) };
-        let mut videos: Vec<Video> = nodes(&d["user"]["videos"]).filter_map(parse_video).collect();
+        let d = self.query(&q, json!({ "login": login, "first": VIDEOS, "clips": CLIPS }))?;
+        let user = &d["user"];
+        let Some(channel) = parse_channel(user) else { return Ok(None) };
+        let mut videos: Vec<Video> = nodes(&user["videos"]).filter_map(parse_video).collect();
         // The video of a live still going has no picture yet: the live's.
         for v in videos.iter_mut().filter(|v| v.thumbnail.contains(NO_PICTURE)) {
             v.thumbnail = channel.live.as_ref().map(|s| s.thumbnail.clone()).unwrap_or_default();
         }
-        Ok(Some(ChannelPage { channel, videos }))
+        let clips = nodes(&user["clips"]).filter_map(|c| parse_clip(c, &channel)).collect();
+        let segment = &user["channel"]["schedule"]["nextSegment"];
+        let next = segment.is_object().then(|| Planned { at: s(segment, &["startAt"]), title: plain(&s(segment, &["title"])) });
+        Ok(Some(ChannelPage { channel, videos, clips, next }))
+    }
+
+    /// Videos by their ids, in that order (the ones still on Twitch).
+    pub fn videos(&self, ids: &[String]) -> Result<Vec<Video>, Error> {
+        // Twitch has no list of videos by id: one field for each.
+        let fields: String = ids.iter().filter(|id| is_video(id)).map(|id| format!("v{id}: video(id: \"{id}\") {{ {} }} ", video_fields())).collect();
+        if fields.is_empty() {
+            return Ok(Vec::new());
+        }
+        let d = self.query(&format!("query {{ {fields} }}"), json!({}))?;
+        Ok(ids
+            .iter()
+            .filter_map(|id| parse_video(&d[format!("v{id}")]))
+            .map(|v| if v.thumbnail.contains(NO_PICTURE) { Video { thumbnail: String::new(), ..v } } else { v })
+            .collect())
+    }
+
+    /// The games of a video, each with when it starts (ms), and the
+    /// address of what describes its storyboards.
+    pub fn moments(&self, id: &str) -> Result<(Vec<(String, i64)>, String), Error> {
+        let q = "query($id: ID!) { video(id: $id) { seekPreviewsURL moments(first: 100, momentRequestType: VIDEO_CHAPTER_MARKERS) { \
+                 edges { node { description positionMilliseconds } } } } }";
+        let d = self.query(q, json!({ "id": id }))?;
+        let v = &d["video"];
+        let games = nodes(&v["moments"]).map(|m| (plain(&s(m, &["description"])), n(m, &["positionMilliseconds"]) as i64)).collect();
+        Ok((games, s(v, &["seekPreviewsURL"])))
+    }
+
+    /// A video's pictures over time, from the address `moments` gives.
+    pub fn storyboard(&self, url: &str) -> Option<Storyboard> {
+        parse_storyboard(url, &self.playlist(url).ok()?)
+    }
+
+    /// A picture as it is at `url`, `most` bytes at most.
+    pub fn picture(&self, url: &str, most: u64) -> Option<Vec<u8>> {
+        self.http.get(url, &Vec::new(), most).ok()
+    }
+
+    /// The file of a clip. It has a single quality once chosen: in Auto,
+    /// one that a slow network follows too.
+    pub fn clip_url(&self, slug: &str, quality: Quality) -> Result<String, Error> {
+        let q = "query($slug: ID!, $playerType: String!) { clip(slug: $slug) { videoQualities { frameRate quality sourceURL } \
+                 playbackAccessToken(params: { platform: \"web\", playerBackend: \"mediaplayer\", playerType: $playerType }) { value signature } } }";
+        let d = self.query(q, json!({ "slug": slug, "playerType": PLAYER_TYPES[0] }))?;
+        let clip = &d["clip"];
+        if clip.is_null() {
+            return Err(Error::Unplayable("il n'est plus sur Twitch".into()));
+        }
+        let files: Vec<Variant> = clip["videoQualities"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|f| {
+                Some(Variant {
+                    url: s(f, &["sourceURL"]),
+                    bandwidth: f["frameRate"].as_f64().unwrap_or_default() as u64,
+                    height: f["quality"].as_str()?.parse().ok()?,
+                })
+            })
+            .filter(|v| v.url.starts_with("https://"))
+            .collect();
+        let quality = if quality == Quality::Auto { Quality::P720 } else { quality };
+        let (value, sig) = (s(clip, &["playbackAccessToken", "value"]), s(clip, &["playbackAccessToken", "signature"]));
+        let file = choose(&files, quality).filter(|_| !value.is_empty()).ok_or_else(|| Error::Answer("no file for the clip".into()))?;
+        log::info!("twitch: playing a clip in {}p", file.height);
+        Ok(format!("{}?sig={}&token={}", file.url, encode(&sig), encode(&value)))
     }
 
     /// The playback token Twitch's web player gets for a live channel or
@@ -905,7 +1135,7 @@ mod tests {
     }
 
     fn top(t: &Twitch) -> Result<Vec<Stream>, Error> {
-        t.popular(1, 0, 0).map(|p| p.top)
+        t.popular(Language::default(), 1, 0, 0).map(|p| p.top)
     }
 
     const TOP: &str = r#"{"data":{"streams":{"edges":[{"node":{"id":"1","title":"t","viewersCount":3,"broadcaster":{"login":"a","displayName":"A"}}}]}}}"#;
@@ -982,7 +1212,7 @@ mod tests {
             r#"{{"data":{{"streams":{{"edges":[{node}]}},"games":{{"edges":[{{"node":{{"name":"g","displayName":"G","streams":{{"edges":[{node},{node}]}}}}}},{{"node":{{"name":"h","streams":null}}}}]}}}}}}"#
         );
         let (base, asked) = serve(move |_, _, _| (200, answer.clone()));
-        let Popular { top, categories } = at(&base).popular(1, 2, 2).unwrap();
+        let Popular { top, categories } = at(&base).popular(Language::default(), 1, 2, 2).unwrap();
         assert_eq!(top.len(), 1);
         assert_eq!(categories.iter().map(|(n, s)| (n.as_str(), s.len())).collect::<Vec<_>>(), [("G", 2), ("h", 0)]);
         assert_eq!(asked.lock().unwrap().len(), 1);
@@ -998,6 +1228,106 @@ mod tests {
         });
         let page = at(&base).channel_page("a").unwrap().unwrap();
         assert_eq!(page.videos.iter().map(|v| v.thumbnail.as_str()).collect::<Vec<_>>(), ["https://x/live.jpg", "https://x/1.jpg"]);
+    }
+
+    #[test]
+    fn lives_are_asked_in_the_language_chosen() {
+        let bodies = Arc::new(Mutex::new(Vec::new()));
+        let seen = bodies.clone();
+        let (base, _) = serve(move |_, _, body| {
+            seen.lock().unwrap().push(serde_json::from_str::<Value>(body).unwrap()["variables"]["languages"].clone());
+            (200, TOP.into())
+        });
+        let t = at(&base);
+        for label in ["Toutes", "Français"] {
+            let language = Language::from_label(label).unwrap();
+            t.popular(language, 1, 0, 0).unwrap();
+            t.game_streams("g", language, 1).unwrap();
+        }
+        assert_eq!(*bodies.lock().unwrap(), [json!(null), json!(null), json!(["FR"]), json!(["FR"])]);
+        assert_eq!(Language::from_label("Klingon"), None);
+    }
+
+    #[test]
+    fn a_channel_page_has_its_clips_and_its_next_live() {
+        let (base, _) = serve(|_, _, _| {
+            let user = r#"{"login":"a","displayName":"A","profileImageURL":"https://x/a.png",
+                "clips":{"edges":[{"node":{"slug":"S","title":"Oups","viewCount":7,"durationSeconds":31}},{"node":{"slug":""}}]},
+                "channel":{"schedule":{"nextSegment":{"startAt":"2026-12-28T12:00:00Z","title":"Culture"}}}}"#;
+            (200, format!(r#"{{"data":{{"user":{user}}}}}"#))
+        });
+        let page = at(&base).channel_page("a").unwrap().unwrap();
+        assert_eq!(page.clips.len(), 1);
+        assert_eq!((page.clips[0].title.as_str(), page.clips[0].seconds, page.clips[0].channel.as_str()), ("Oups", 31, "A"));
+        assert_eq!(page.next, Some(Planned { at: "2026-12-28T12:00:00Z".into(), title: "Culture".into() }));
+        assert!(page.videos.is_empty());
+    }
+
+    #[test]
+    fn a_channel_page_without_clips_or_schedule_still_shows() {
+        let (base, _) = serve(|_, _, _| {
+            (200, r#"{"data":{"user":{"login":"a","clips":null,"channel":{"schedule":null}}},"errors":[{"message":"service timeout"}]}"#.into())
+        });
+        let page = at(&base).channel_page("a").unwrap().unwrap();
+        assert_eq!((page.clips.len(), page.next), (0, None));
+    }
+
+    #[test]
+    fn a_clip_plays_from_its_file_of_the_quality_chosen() {
+        let clip = r#"{"videoQualities":[{"frameRate":60,"quality":"1080","sourceURL":"https://x/1080.mp4"},{"frameRate":60,"quality":"720","sourceURL":"https://x/720.mp4"},
+            {"frameRate":30,"quality":"360","sourceURL":"https://x/360.mp4"}],"playbackAccessToken":{"value":"{\"a\":1}","signature":"s"}}"#;
+        let (base, _) = serve(move |_, _, _| (200, format!(r#"{{"data":{{"clip":{clip}}}}}"#)));
+        let t = at(&base);
+        for (quality, file) in [(Quality::Auto, "720"), (Quality::Source, "1080"), (Quality::P480, "360"), (Quality::P160, "360")] {
+            assert_eq!(t.clip_url("S", quality).unwrap(), format!("https://x/{file}.mp4?sig=s&token=%7B%22a%22%3A1%7D"), "{quality:?}");
+        }
+        let (base, _) = serve(|_, _, _| (200, r#"{"data":{"clip":null}}"#.into()));
+        assert_eq!(at(&base).clip_url("S", Quality::Auto), Err(Error::Unplayable("il n'est plus sur Twitch".into())));
+    }
+
+    #[test]
+    fn videos_come_in_the_order_asked_without_those_gone() {
+        let (base, asked) = serve(|_, _, _| {
+            (
+                200,
+                r#"{"data":{"v1":{"id":"1","title":"un","owner":{"displayName":"A"}},"v2":null,"v3":{"id":"3","previewThumbnailURL":"https://x/_404/a.png"}}}"#
+                    .into(),
+            )
+        });
+        let t = at(&base);
+        let v = t.videos(&["3".into(), "2".into(), "1".into()]).unwrap();
+        assert_eq!(v.iter().map(|v| (v.id.as_str(), v.channel.as_str(), v.thumbnail.as_str())).collect::<Vec<_>>(), [("3", "", ""), ("1", "A", "")]);
+        assert!(t.videos(&["1) { id } x: video(id: 2".into()]).unwrap().is_empty());
+        assert_eq!(asked.lock().unwrap().len(), 1, "nothing asked for what isn't an id");
+    }
+
+    #[test]
+    fn a_search_finds_categories_even_without_channels() {
+        let (base, _) =
+            serve(|_, _, _| (200, r#"{"data":{"searchUsers":{"edges":[]},"searchCategories":{"edges":[{"node":{"name":"Minecraft"}}]},"users":[]}}"#.into()));
+        let f = at(&base).search("minecraft").unwrap();
+        assert_eq!((f.channels.len(), f.games[0].name.as_str()), (0, "Minecraft"));
+    }
+
+    #[test]
+    fn the_sharpest_storyboard_is_taken() {
+        let text = r#"[{"count":200,"width":160,"rows":40,"images":["l.jpg"],"interval":195,"quality":"low","cols":5,"height":90},
+            {"count":200,"width":220,"rows":10,"images":["h0.jpg","h1.jpg"],"interval":1.5,"quality":"high","cols":5,"height":124}]"#;
+        let b = parse_storyboard("https://x/v/storyboards/1-info.json", text).unwrap();
+        assert_eq!(b.sheets, ["https://x/v/storyboards/h0.jpg", "https://x/v/storyboards/h1.jpg"]);
+        assert_eq!((b.cols, b.rows, b.size, b.count, b.interval_ms), (5, 10, (220, 124), 200, 1500));
+        assert_eq!(parse_storyboard("https://x/a.json", "[]"), None);
+        assert_eq!(parse_storyboard("https://x/a.json", &text.replace("h0.jpg", "../../x.jpg")), None);
+    }
+
+    #[test]
+    fn links_to_videos() {
+        for link in ["https://www.twitch.tv/videos/123?t=1h", "twitch.tv/videos/123", "video/123"] {
+            assert_eq!(as_video(link).as_deref(), Some("123"), "{link}");
+        }
+        for other in ["zerator", "video/", "video/12a", "https://www.twitch.tv/zerator", "https://x.com/videos/123"] {
+            assert_eq!(as_video(other), None, "{other}");
+        }
     }
 
     #[test]
@@ -1024,23 +1354,29 @@ mod live_tests {
     fn every_query_answers() {
         let t = Twitch::default();
         // The sizes the pages ask for: Twitch refuses past a limit.
-        let Popular { top, categories } = t.popular(24, 6, 16).expect("popular lives");
+        let Popular { top, categories } = t.popular(Language::default(), 24, 6, 16).expect("popular lives");
         eprintln!("top: {:?}", top.iter().map(|s| (&s.login, s.viewers, &s.game)).collect::<Vec<_>>());
         eprintln!("categories: {:?}", categories.iter().map(|(n, s)| (n, s.len())).collect::<Vec<_>>());
         assert!(top.len() > 10 && categories.len() == 6 && categories.iter().all(|(_, s)| !s.is_empty()));
         let games = t.top_games(60).expect("top games");
         eprintln!("games: {:?}", games.iter().map(|g| (&g.name, g.viewers, &g.box_art)).collect::<Vec<_>>());
         assert!(games.len() > 50);
-        let gs = t.game_streams(&games[0].name, 48).expect("game streams");
+        let gs = t.game_streams(&games[0].name, Language::default(), 48).expect("game streams");
         assert!(gs.len() > 16);
+        for language in &Language::ALL[1..] {
+            let lives = t.popular(*language, 24, 6, 16).expect("lives in a language");
+            assert!(!lives.top.is_empty(), "{language:?}");
+        }
         eprintln!("in {}: {}", games[0].name, gs.len());
         let ch = t.channels(&[top[0].login.clone(), "zerator".into()]).expect("channels");
         eprintln!("channels: {:?}", ch.iter().map(|c| (&c.login, c.followers, c.live.is_some())).collect::<Vec<_>>());
         let found = t.search("zerator").expect("search");
-        eprintln!("search: {:?}", found.iter().take(5).map(|c| &c.login).collect::<Vec<_>>());
+        eprintln!("search: {:?}", found.channels.iter().take(5).map(|c| &c.login).collect::<Vec<_>>());
+        let minecraft = t.search("minecraft").expect("search a category");
+        assert!(minecraft.games.iter().any(|g| g.name == "Minecraft"));
         let by_address = t.search("https://www.twitch.tv/zerator").expect("search by address");
-        assert!(by_address.len() > 1 && by_address.iter().any(|c| c.login == "zerator"));
-        if let Some(off) = found.iter().find(|c| c.live.is_none()) {
+        assert!(by_address.channels.len() > 1 && by_address.channels.iter().any(|c| c.login == "zerator"));
+        if let Some(off) = found.channels.iter().find(|c| c.live.is_none()) {
             assert_eq!(t.live_url(&off.login, Quality::Auto), Err(Error::Unplayable("ce live est terminé".into())), "{}", off.login);
         }
         let page = t.channel_page(&top[0].login).expect("channel page").expect("a channel");
@@ -1070,5 +1406,16 @@ mod live_tests {
             }
         }
         assert!(played, "no video plays");
+        let ids: Vec<String> = videos.iter().take(4).map(|v| v.id.clone()).collect();
+        assert_eq!(t.videos(&ids).expect("videos by id").iter().map(|v| &v.id).collect::<Vec<_>>(), ids.iter().collect::<Vec<_>>());
+        let boards = videos.iter().rev().filter_map(|v| t.storyboard(&t.moments(&v.id).ok()?.1)).collect::<Vec<_>>();
+        eprintln!("storyboards: {} of {}, {:?}", boards.len(), videos.len(), boards.first().map(|b| (b.sheets.len(), b.size, b.interval_ms)));
+        assert!(!boards.is_empty());
+        assert!(t.picture(&boards[0].sheets[0], LIMIT).is_some_and(|p| image::load_from_memory(&p).is_ok()));
+        let clips = t.channel_page("zerator").expect("a page").expect("a channel").clips;
+        assert!(!clips.is_empty());
+        let file = t.clip_url(&clips[0].slug, Quality::P360).expect("a clip's file");
+        let start = t.http.get(&file, &vec![("Range".into(), "bytes=0-1023".into())], 1 << 20).expect("the start of a clip's file");
+        assert_eq!((start.len(), &start[4..8]), (1024, &b"ftyp"[..]));
     }
 }
