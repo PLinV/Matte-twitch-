@@ -3,3 +3,4 @@
 /shots
 /payload-*.tar.zst
 /manifest-*.json
+/cosign.key
