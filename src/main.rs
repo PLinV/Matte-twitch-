@@ -1619,7 +1619,7 @@ fn resume_at(positions: &[(String, i64)], id: &str, seconds: u64) -> Option<i64>
 /// How much of `v` was watched, 0 to 1, if it can be resumed.
 fn progress(positions: &[(String, i64)], v: &Video) -> Option<f32> {
     let ms = resume_at(positions, &v.id, v.seconds)?;
-    (v.seconds > 0).then(|| ms as f32 / (v.seconds as f32 * 1000.0))
+    (v.seconds > 0).then_some(ms as f32 / (v.seconds as f32 * 1000.0))
 }
 
 /// The ids of the `most` last videos left past their start, the last
