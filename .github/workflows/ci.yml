@@ -31,6 +31,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: tools/version.sh
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
@@ -46,36 +47,84 @@ jobs:
           retention-days: 7
 
   payload:
-    name: Payload (x86_64, static)
-    runs-on: ubuntu-24.04
+    name: Payload (${{ matrix.arch }}, static)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-unknown-linux-gnu
       - uses: Swatinem/rust-cache@v2
         with:
           key: payload
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      # Matte's docs/apps/oci-publishing.md: linked statically, the
-      # container's / as a zstd tar.
-      - name: Build
-        env:
-          RUSTFLAGS: -C target-feature=+crt-static
-        run: cargo build --release --target x86_64-unknown-linux-gnu
-      - name: Payload
-        run: |
-          mkdir -p payload/app/bin
-          cp target/x86_64-unknown-linux-gnu/release/matte-twitch payload/app/bin/
-          tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 -C payload -cf - . | zstd -19 -o payload-x86_64.tar.zst
-          cp manifest.json manifest-x86_64.json
+      - run: tools/payload.sh ${{ matrix.arch }}
       - uses: actions/upload-artifact@v7
         with:
-          name: matte-twitch-payload-x86_64
+          name: matte-twitch-payload-${{ matrix.arch }}
           path: |
-            payload-x86_64.tar.zst
-            manifest-x86_64.json
+            payload-${{ matrix.arch }}.tar.zst
+            manifest-${{ matrix.arch }}.json
           retention-days: 14
+
+  # What a release does, against a registry and with a key that end with
+  # the job, then checked by Matte's own tool.
+  publish:
+    name: Publish (dry run)
+    needs: payload
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      registry:
+        image: registry:2
+        ports: ["5000:5000"]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: matte-twitch-payload-*
+          merge-multiple: true
+      - uses: oras-project/setup-oras@v2
+      - uses: sigstore/cosign-installer@v4.1.4
+        with:
+          cosign-release: v3.1.3
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: appctl
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Matte's appctl, at the commit the app is built against
+        run: |
+          rev=$(sed -n 's/^matte-sdk = .*rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml)
+          cargo install --locked --git https://github.com/RichardDorian/Matte --rev "$rev" matte-appctl
+      - name: Publish and inspect
+        env:
+          COSIGN_PASSWORD: ""
+        run: |
+          mkdir -p "$RUNNER_TEMP/right" "$RUNNER_TEMP/other"
+          for k in right other; do (cd "$RUNNER_TEMP/$k" && cosign generate-key-pair); done
+          version=$(tools/version.sh)
+          repo=localhost:5000/plinv/matte-twitch
+          tools/publish.sh $repo "$version" "$RUNNER_TEMP/right/cosign.key"
+          for k in right other; do
+            printf 'format = 2\nname = "ci"\n[[apps]]\nid = "dev.plinv.twitch"\noci = "%s"\nname = "Twitch"\nsummary = "ci"\ncolor = "#9146FF"\nkeys = [{ id = "ci", pem = """\n%s\n""" }]\n' \
+              $repo "$(cat "$RUNNER_TEMP/$k/cosign.pub")" > "$RUNNER_TEMP/$k.toml"
+          done
+          for tag in latest "$version-x86_64" "$version-aarch64"; do
+            matte-appctl inspect "$repo:$tag" --repo "$RUNNER_TEMP/right.toml" --insecure localhost:5000
+          done
+          if matte-appctl inspect $repo:latest --repo "$RUNNER_TEMP/other.toml" --insecure localhost:5000; then
+            echo "verified with another key" >&2
+            exit 1
+          fi

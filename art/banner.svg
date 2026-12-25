@@ -1,0 +1,18 @@
+<!-- The app's tile on Matte's Home, published as banner.png (1280x720).
+     The font is Space Grotesk, Matte's own (assets/fonts there): have it
+     installed to render this again. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#A463FF"/>
+      <stop offset="1" stop-color="#7D28F5"/>
+    </linearGradient>
+  </defs>
+  <rect width="1280" height="720" fill="url(#g)"/>
+  <g transform="translate(180 240) scale(10)" fill="none" stroke="#FFFFFF"
+     stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M4 7h16a2 2 0 0 1 2 2v10a2 2 0 0 1 -2 2h-16a2 2 0 0 1 -2 -2v-10a2 2 0 0 1 2 -2zM17 2l-5 5-5-5"/>
+    <path d="M10 11.2v5.6l4.8 -2.8z" fill="#FFFFFF" stroke-width="1"/>
+  </g>
+  <text x="484" y="435" font-family="Space Grotesk" font-weight="700" font-size="200" letter-spacing="-4" fill="#FFFFFF">Twitch</text>
+</svg>

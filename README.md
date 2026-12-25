@@ -185,6 +185,7 @@ est sautée, puis le live s'affiche à 30 images/s.
 - Une vraie box (TV, télécommande, décodage matériel autre que celui de la VM).
 - Une longue séance de plusieurs heures sur le même live.
 - Le paquet publié et installé depuis l'App Store (voir [La publier](#la-publier)).
+- Une box aarch64 : le paquet se construit, il n'a jamais tourné.
 
 ## L'appli dans Matte
 
@@ -212,23 +213,45 @@ touches.
 Pour la box, liée statiquement (voir `docs/apps/oci-publishing.md` dans Matte) :
 
 ```sh
-RUSTFLAGS="-C target-feature=+crt-static" cargo build --release --target x86_64-unknown-linux-gnu
-mkdir -p payload/app/bin && cp target/x86_64-unknown-linux-gnu/release/matte-twitch payload/app/bin/
-tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 -C payload -cf - . | zstd -19 -o payload.tar.zst
+tools/payload.sh x86_64   # ou aarch64 : payload-<arch>.tar.zst et manifest-<arch>.json
 ```
 
-La CI (`.github/workflows/ci.yml`) vérifie le format, Clippy et les tests, fait les captures
-et construit ce paquet à chaque push.
+La CI (`.github/workflows/ci.yml`) vérifie le format, Clippy et les tests, fait les captures,
+construit ce paquet pour les deux architectures, puis répète une publication complète : envoi,
+signature et contrôle par l'outil de Matte, sur un registre et avec une clé qui disparaissent
+avec elle.
 
 ## La publier
 
-Pas encore fait. Il faut, comme pour Jellyfin :
+Tout est prêt sauf la clé de signature, qui n'est pas encore créée : l'appli n'est donc pas
+encore installable depuis l'App Store. À faire une seule fois :
 
-1. Générer une clé cosign (`cosign generate-key-pair`) et ajouter la clé privée comme secret.
-2. Pousser le paquet sur `ghcr.io/plinv/matte-twitch` avec `oras`, le signer avec cosign
-   (par digest) et lui donner l'étiquette `latest`.
-3. Mettre la clé publique dans `matte-repo.toml` : sur la box, **App Store > Dépôts >
-   Ajouter**, taper `PLinV/Matte-twitch-`.
+1. Créer la clé avec [cosign](https://github.com/sigstore/cosign) : `cosign generate-key-pair`.
+   `cosign.key` et son mot de passe signent toutes les versions : les garder en lieu sûr, hors du
+   dépôt.
+2. Les donner au dépôt :
+
+   ```sh
+   gh secret set COSIGN_PRIVATE_KEY < cosign.key
+   gh secret set COSIGN_PASSWORD
+   ```
+
+3. Mettre le contenu de `cosign.pub` dans `keys`, à la fin de `matte-repo.toml`.
+4. Après la première version, rendre le paquet `matte-twitch` public dans ses réglages sur GitHub.
+
+Puis, pour chaque version : la même dans `Cargo.toml`, `manifest.json` et `CHANGELOG.md`, et une
+étiquette :
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+`.github/workflows/release.yml` construit alors les deux paquets, les pousse signés sur
+`ghcr.io/plinv/matte-twitch` et crée la release GitHub. Il s'arrête avant de publier si la clé
+n'est pas celle de `matte-repo.toml`, que les box refuseraient.
+
+Sur la box : **App Store > Dépôts > Ajouter**, et taper `PLinV/Matte-twitch-`.
 
 ## Licence
 
