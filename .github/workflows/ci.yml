@@ -22,7 +22,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
@@ -36,10 +36,10 @@ jobs:
       - run: cargo test
       - name: Screenshots (headless, made-up channels)
         run: |
-          for p in home home-empty live games game search search-empty channel channel-offline; do
+          for p in home home-empty home-failed live games game search search-empty channel channel-long channel-offline channel-missing failed starting; do
             cargo run --quiet -- --headless --page $p --shot shots/$p.png
           done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: screenshots
           path: shots/
@@ -50,7 +50,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
@@ -72,7 +72,7 @@ jobs:
           cp target/x86_64-unknown-linux-gnu/release/matte-twitch payload/app/bin/
           tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 -C payload -cf - . | zstd -19 -o payload-x86_64.tar.zst
           cp manifest.json manifest-x86_64.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: matte-twitch-payload-x86_64
           path: |

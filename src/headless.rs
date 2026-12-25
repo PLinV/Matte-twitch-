@@ -8,8 +8,9 @@
 //! with made-up channels (never real ones, nothing reaches Twitch), and
 //! written as a PNG. `--page` is `home`, `home-empty`, `live`, `games`,
 //! `game`, `search`, `search-empty`, `channel`, `channel-long` (a title and a
-//! description too long for their place) or `channel-offline`; `--keys down,right`
-//! presses those keys first.
+//! description too long for their place), `channel-offline`,
+//! `channel-missing` (one Twitch doesn't know), `home-failed`, `failed` or
+//! `starting`; `--keys down,right` presses those keys first.
 
 use crate::twitch::{Channel, ChannelPage, Game, Stream, Video};
 use crate::{App, Content, Item, Place, Row, TwitchWindow};
@@ -148,7 +149,7 @@ fn games(app: &mut App) -> Vec<Game> {
         .collect()
 }
 
-fn channel(app: &mut App, live: bool) -> ChannelPage {
+fn channel(app: &mut App, live: bool, long: bool) -> ChannelPage {
     let videos = (0..8)
         .map(|i| {
             let t = format!("demo://video/{i}");
@@ -165,7 +166,6 @@ fn channel(app: &mut App, live: bool) -> ChannelPage {
         })
         .collect();
     let mut stream = streams(app, 0).into_iter().next().filter(|_| live);
-    let long = app_page_is_long();
     let mut description = "Des speedruns tous les soirs, des jeux indés le week-end.".to_string();
     if long {
         if let Some(s) = stream.as_mut() {
@@ -181,13 +181,10 @@ fn channel(app: &mut App, live: bool) -> ChannelPage {
             avatar: "demo://avatar/0".into(),
             followers: 412_000,
             live: stream,
+            missing: false,
         },
         videos,
     }
-}
-
-fn app_page_is_long() -> bool {
-    args().is_some_and(|r| r.page == "channel-long")
 }
 
 /// Put the asked page on screen, with made-up content.
@@ -206,17 +203,21 @@ pub fn stage(app: &mut App, run: &Run) {
             if i == 0 {
                 avatar(app, &a, i as u8 + 4);
             }
-            c.push(Channel { login: n.to_lowercase(), name: n.to_string(), avatar: a, followers: 8_400, ..Default::default() });
+            c.push(Channel { login: n.to_lowercase(), name: n.to_string(), avatar: a, followers: 8_400, missing: i == 1, ..Default::default() });
         }
         c
     };
-    let serial = app.top().serial;
-    app.loaded(serial, Content::Home(home));
+    let asked = app.top().asked;
+    let failed = || Content::Failed("Twitch ne répond pas : vérifie la connexion de la box.".into());
+    app.loaded(asked, if run.page == "home-failed" { failed() } else { Content::Home(home) });
     let place = match run.page.as_str() {
         "live" => Some(Place::Live),
         "games" => Some(Place::Games),
         "search" | "search-empty" => Some(Place::Search),
         "channel" | "channel-long" | "channel-offline" => Some(Place::Channel { login: "lumen".into() }),
+        "channel-missing" => Some(Place::Channel { login: "zephyr".into() }),
+        "failed" => Some(Place::Live),
+        "starting" => Some(Place::Channel { login: "lumen".into() }),
         "game" => Some(Place::Game { name: "Celeste".into(), display: "Celeste".into() }),
         _ => None,
     };
@@ -234,6 +235,11 @@ pub fn stage(app: &mut App, run: &Run) {
         }
         let lives = |s: Vec<Stream>| s.into_iter().map(Item::Live).collect::<Vec<_>>();
         let content = match &app.top().place {
+            _ if run.page == "failed" => failed(),
+            _ if run.page == "channel-missing" => {
+                app.follows.toggle("zephyr");
+                Content::Missing
+            }
             Place::Live => Content::Rows(vec![
                 Row { title: "Le top en ce moment".into(), items: lives(streams(app, 0)) },
                 Row { title: "Just Chatting".into(), items: lives(streams(app, 3)) },
@@ -251,7 +257,7 @@ pub fn stage(app: &mut App, run: &Run) {
                 ])
             }
             Place::Search => {
-                let live = channel(app, true).channel;
+                let live = channel(app, true, false).channel;
                 let a = "demo://avatar/off/0".to_string();
                 avatar(app, &a, 4);
                 let off = Channel {
@@ -268,10 +274,13 @@ pub fn stage(app: &mut App, run: &Run) {
                     Row { title: "Chaînes".into(), items: vec![Item::Channel(off), Item::Channel(off2)] },
                 ])
             }
-            _ => Content::Channel(channel(app, run.page != "channel-offline")),
+            _ => Content::Channel(channel(app, run.page != "channel-offline", run.page == "channel-long")),
         };
-        let serial = app.top().serial;
-        app.loaded(serial, content);
+        let asked = app.top().asked;
+        app.loaded(asked, content);
+        if run.page == "starting" {
+            app.starting = Some((0, "Lancement du live de Lumen...".into()));
+        }
     }
     for step in run.focus.split(',').filter(|s| !s.is_empty()) {
         app.action(step);

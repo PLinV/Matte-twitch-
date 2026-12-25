@@ -24,7 +24,6 @@ export global Brand {
 export struct Card {
     title: string,
     line1: string,
-    line2: string,
     // Over the picture, bottom left: viewers, a length.
     badge: string,
     // The red LIVE mark (a red ring on a circle).
@@ -45,8 +44,6 @@ export struct PageButton {
     // Drawn in Twitch purple when not focused (Watch).
     primary: bool,
 }
-
-// The layout of the grid: Rust keeps the same numbers (src/main.rs).
 
 // A soft light from the top, as on Jellyfin's pickers.
 component Light inherits Rectangle {
@@ -207,26 +204,62 @@ component Circle {
 }
 
 
+// Something is on its way.
+component Busy inherits HorizontalLayout {
+    in property <string> text;
+    spacing: 20px;
+    alignment: center;
+    ActivityIndicator {
+        y: (parent.height - self.height) / 2;
+    }
+    Text {
+        text: root.text;
+        vertical-alignment: center;
+        color: Theme.text-2;
+        font-family: Theme.ui-font;
+        font-size: 24px;
+    }
+}
+
 // Loading, or nothing to show and why.
 component Status {
     in property <bool> busy;
     in property <string> message;
     in property <bool> error;
+    // The message in the middle, else at the left.
+    in property <bool> centred;
     height: 60px;
-    HorizontalLayout {
-        spacing: 20px;
-        alignment: center;
-        if root.busy: ActivityIndicator {
-            y: (parent.height - self.height) / 2;
-        }
-        Text {
-            text: root.busy ? "Chargement..." : root.message;
-            wrap: word-wrap;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-            color: root.error ? Theme.danger : Theme.text-3;
-            font-family: Theme.ui-font;
-            font-size: 24px;
+    if root.busy: Busy {
+        text: "Chargement...";
+    }
+    if !root.busy: Text {
+        x: root.centred ? (parent.width - self.width) / 2 : 0;
+        width: min(parent.width, 1200px);
+        text: root.message;
+        wrap: word-wrap;
+        horizontal-alignment: root.centred ? center : left;
+        color: root.error ? Theme.danger : Theme.text-3;
+        font-family: Theme.ui-font;
+        font-size: 24px;
+    }
+}
+
+// Over the page, while a live or a video is about to play.
+component Starting inherits Rectangle {
+    in property <string> text;
+    background: Theme.ground.with-alpha(0.7);
+    Rectangle {
+        width: busy.preferred-width + 96px;
+        height: 120px;
+        border-radius: 60px;
+        background: Theme.surface-2;
+        drop-shadow-offset-y: Theme.shadow-3-y;
+        drop-shadow-blur: Theme.shadow-3-blur;
+        drop-shadow-color: Theme.shadow-3;
+        busy := Busy {
+            width: parent.width;
+            height: parent.height;
+            text: root.text;
         }
     }
 }
@@ -456,7 +489,6 @@ component ShelfRow {
 // rows under it.
 component Browse {
     in property <string> page-title;
-    in property <string> page-key;
     // The hero.
     in property <bool> kicker-live;
     in property <string> kicker;
@@ -470,7 +502,6 @@ component Browse {
     in property <image> backdrop;
     in property <bool> has-poster;
     in property <image> poster;
-    in property <bool> centred-avatar; // a channel's page, offline: its picture big
     // Buttons, rows, focus.
     in property <[PageButton]> buttons;
     in property <[Shelf]> shelves;
@@ -526,7 +557,7 @@ component Browse {
     // A category: its box art, standing on the right.
     if root.has-poster: Rectangle {
         x: 1920px - Theme.margin-x - 300px;
-        y: 96px;
+        y: 124px;
         width: 300px;
         height: 400px;
         border-radius: Theme.radius-tile;
@@ -729,6 +760,8 @@ export component TwitchWindow inherits Window {
     in property <bool> busy;
     in property <string> message;
     in property <bool> error;
+    // What is about to play, if something is.
+    in property <string> starting;
     // The focused card is live: Play plays it.
     in property <bool> play-hint;
     // Home.
@@ -822,6 +855,7 @@ export component TwitchWindow inherits Window {
             x: Theme.margin-x;
             y: 700px;
             width: parent.room;
+            centred: true;
             busy: root.busy;
             message: root.message;
             error: root.error;
@@ -840,7 +874,6 @@ export component TwitchWindow inherits Window {
         width: root.width;
         height: root.height;
         page-title: root.page-title;
-        page-key: root.page-key;
         search-page: root.search-page;
         query: root.query;
         kicker-live: root.hero-kicker-live;
@@ -871,22 +904,28 @@ export component TwitchWindow inherits Window {
         height: 110px;
         background: @linear-gradient(180deg, Theme.ground.with-alpha(0) 0%, Theme.ground.with-alpha(0.92) 45%, Theme.ground 100%);
     }
+    if root.starting != "": Starting {
+        width: root.width;
+        height: root.height;
+        text: root.starting;
+    }
+
     HorizontalLayout {
         y: root.height - Theme.margin-y + 4px;
         height: 36px;
         spacing: 40px;
         alignment: center;
-        Hint {
+        if root.starting == "": Hint {
             key: "OK";
             label: root.zone == 2 && root.play-hint && !root.home ? "Voir la chaîne" : "Choisir";
         }
-        if root.zone == 2 && root.play-hint: Hint {
+        if root.starting == "" && root.zone == 2 && root.play-hint: Hint {
             icon: Icons.play;
             label: "Regarder tout de suite";
         }
         Hint {
             icon: Icons.chevron-left;
-            label: root.home ? "Retour : quitter" : "Retour";
+            label: root.starting != "" ? "Retour : annuler" : root.home ? "Retour : quitter" : "Retour";
         }
     }
 }

@@ -28,7 +28,8 @@ défilent en dessous.
 - **L'accueil** : les chaînes que tu suis en grands cercles (cerclées de rouge quand elles
   sont en direct, celles-là d'abord), "Ajouter une chaîne", puis trois boutons :
   Lives populaires, Catégories, Rechercher. Les chaînes suivies sont gardées sur la box,
-  sans compte Twitch.
+  sans compte Twitch. Une chaîne que Twitch ne connaît plus (renommée, fermée) reste là,
+  marquée "Introuvable" : sa page permet de ne plus la suivre.
 - **Lives populaires** : le top du moment, puis une rangée par catégorie parmi les plus regardées.
 - **Catégories** : les jeux et catégories les plus regardés ; une catégorie montre ses lives,
   les plus regardés puis ceux à découvrir.
@@ -37,11 +38,15 @@ défilent en dessous.
   chaîne par son nom ou son adresse twitch.tv, et les chaînes en direct viennent d'abord.
 - **La page d'une chaîne** : Regarder le live, Suivre, Qualité, et ses vidéos récentes à revoir.
 
+Une page laissée à l'écran se met à jour toutes les deux minutes, et au retour du lecteur ; la
+sélection reste sur la même carte. Si Twitch ne répond pas, la page garde ce qu'elle montrait,
+ou propose de réessayer. Pendant qu'un live ou une vidéo se lance, Retour annule.
+
 Les lives et les vidéos passent par le lecteur de Matte (HLS, H.264), avec son écran,
 ses commandes et son panneau Infos.
 
-**Qualité** (sur la page d'une chaîne) : Auto, Source, 1080p, 720p, 480p, 360p ou 160p, gardée
-sur la box pour tous les lives et les vidéos. En Auto, l'appli donne au lecteur toutes les
+**Qualité** (sur la page d'une chaîne) : une liste, Auto, Source, 1080p, 720p, 480p, 360p ou
+160p ; le choix est gardé sur la box pour tous les lives et les vidéos. En Auto, l'appli donne au lecteur toutes les
 qualités d'un live ou d'une vidéo ; sinon, directement la playlist de cette qualité : la
 meilleure de la chaîne pour Source, la meilleure qui ne dépasse pas cette hauteur pour les
 autres (ou la plus petite qu'a la chaîne). La source d'un live en 1080p60 demande environ
@@ -80,8 +85,8 @@ l'appli garde la position des 200 dernières vidéos regardées.
 |---|---|
 | Flèches | Se déplacer dans une rangée, passer d'une rangée à l'autre |
 | OK | Ouvrir une chaîne, une catégorie ; appuyer sur un bouton |
-| Lecture | Sur un live : le regarder tout de suite, sans ouvrir la chaîne |
-| Retour | Page précédente ; sur l'accueil, quitte l'appli |
+| Lecture | Sur un live, ou les boutons de sa chaîne : le regarder tout de suite |
+| Retour | Page précédente ; annule un lancement ; sur l'accueil, quitte l'appli |
 
 Un lien `twitch:<chaîne>` ou `twitch://channel/<chaîne>` ouvre directement la page de la chaîne.
 
@@ -130,8 +135,12 @@ est sautée, puis le live s'affiche à 30 images/s.
   pas prendre en route. Si le débit baisse ensuite, ça saccade : choisir 720p ou 480p.
   Les lives en MPEG-TS, eux, changent de qualité en cours de lecture.
 - Un live est joint 10 s avant son direct : il a plus de retard que sur twitch.tv.
-- Les emojis des titres ne s'affichent pas : il reste un blanc à leur place. Les polices de
-  Matte n'en ont pas.
+- Les emojis des titres sont enlevés : les polices de Matte n'en ont pas.
+- **Matte change la façon d'ouvrir les applis** (les "intents", sur sa branche principale
+  depuis le 25 décembre 2026, dans aucune version publiée pour l'instant). L'appli est faite
+  pour les versions publiées, jusqu'à la 0.3.1-beta.1 ; pour celle qui aura les intents, il
+  faudra la recompiler avec le nouveau SDK, passer son manifeste en version 2 et publier une
+  icône et une bannière.
 
 **Ce qui dépend de Twitch**
 
@@ -167,8 +176,10 @@ cargo test -- --ignored --nocapture   # contre le vrai Twitch : chaque requête,
 cargo run -- --headless --page home --shot shots/home.png   # captures, sans box
 ```
 
-`--page` peut valoir `home`, `home-empty`, `live`, `games`, `game`, `search`, `channel`,
-`channel-offline`, `channel-long` (un titre et une description très longs) ou `search-empty` ; `--keys down,right` appuie d'abord sur ces touches.
+`--page` peut valoir `home`, `home-empty`, `home-failed`, `live`, `games`, `game`, `search`,
+`search-empty`, `channel`, `channel-offline`, `channel-long` (un titre et une description très
+longs), `channel-missing`, `failed` ou `starting` ; `--keys down,right` appuie d'abord sur ces
+touches.
 
 Pour la box, liée statiquement (voir `docs/apps/oci-publishing.md` dans Matte) :
 

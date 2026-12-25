@@ -7,6 +7,7 @@ const FILE: &str = "follows.json";
 
 #[derive(Debug, Clone, Default)]
 pub struct Follows {
+    /// Kept nowhere in headless runs.
     path: Option<PathBuf>,
     /// Logins, the latest followed first.
     logins: Vec<String>,
@@ -18,11 +19,6 @@ impl Follows {
         let path = dir.join(FILE);
         let logins = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<Vec<String>>(&b).ok()).unwrap_or_default();
         Follows { path: Some(path), logins }
-    }
-
-    /// Follows kept nowhere (headless runs).
-    pub fn in_memory(logins: Vec<String>) -> Follows {
-        Follows { path: None, logins }
     }
 
     pub fn logins(&self) -> &[String] {
@@ -48,9 +44,7 @@ impl Follows {
 
     fn save(&self) {
         let Some(path) = &self.path else { return };
-        let tmp = path.with_extension("tmp");
-        let written =
-            serde_json::to_vec(&self.logins).map_err(std::io::Error::other).and_then(|b| std::fs::write(&tmp, b)).and_then(|_| std::fs::rename(&tmp, path));
+        let written = serde_json::to_vec(&self.logins).map_err(std::io::Error::other).and_then(|b| crate::files::write(path, &b));
         if let Err(e) = written {
             log::warn!("twitch: keeping the followed channels: {e}");
         }

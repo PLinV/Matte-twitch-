@@ -11,6 +11,7 @@
 //! reaches Twitch runs on a thread of its own; its answer comes back to
 //! the UI thread with `slint::invoke_from_event_loop`.
 
+mod files;
 mod follows;
 mod fonts;
 mod headless;
@@ -23,8 +24,11 @@ use matte_sdk::Event;
 use pictures::Pictures;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
+use std::ops::Range;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use twitch::{Channel, ChannelPage, Game, Quality, Stream, Twitch, Video};
+use std::time::{Duration, Instant};
+use twitch::{Channel, ChannelPage, Game, Popular, Quality, Stream, Twitch, Video};
 
 slint::include_modules!();
 
@@ -51,8 +55,24 @@ pub const HERO_AVATAR: (u32, u32) = (48, 48);
 /// the gap.
 const WIDE_ROW: f32 = 58.0 + 216.0 + 70.0 + 26.0;
 const TALL_ROW: f32 = 58.0 + 267.0 + 70.0 + 26.0;
+/// How many cards of a row are at least partly on screen.
+const WIDE_SHOWN: usize = 5;
+const TALL_SHOWN: usize = 8;
 /// How many lives each row of a page asks for.
 const ROW: usize = 16;
+/// What a page shows is asked again past this age while it is on screen,
+/// unless a key was pressed in the last `IDLE`: cards may move.
+const REFRESH: Duration = Duration::from_secs(120);
+const IDLE: Duration = Duration::from_secs(5);
+/// The same when the app comes back on screen, after playing.
+const REFRESH_BACK: Duration = Duration::from_secs(20);
+/// How often to look at the page's age.
+const TICK: Duration = Duration::from_secs(30);
+/// A page still empty after this says that Twitch doesn't answer: without
+/// a network, looking up its name alone takes longer to give up.
+const PATIENCE: Duration = Duration::from_secs(10);
+/// Pictures that come within this are shown together.
+const PICTURES_TOGETHER: Duration = Duration::from_millis(50);
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Place {
@@ -93,6 +113,8 @@ pub struct Row {
 pub enum Content {
     Loading,
     Failed(String),
+    /// A channel Twitch doesn't know.
+    Missing,
     /// Search before anything was typed.
     Nothing,
     Home(Vec<Channel>),
@@ -113,8 +135,16 @@ enum Zone {
 pub struct Page {
     pub place: Place,
     pub content: Content,
-    /// Tells this page's answers from an older page's.
+    /// Tells this page from the others.
     serial: u64,
+    /// The last question it asked Twitch: the answer to an older one is
+    /// dropped.
+    pub asked: u64,
+    asked_at: Instant,
+    /// What the search page looks for.
+    query: String,
+    /// The buttons are the qualities to choose from.
+    choosing: bool,
     zone: Zone,
     button: usize,
     row: usize,
@@ -126,6 +156,34 @@ impl Page {
     fn col(&self) -> usize {
         self.cols.get(self.row).copied().unwrap_or(0)
     }
+
+    /// Its rows: their titles and what each card does. Home has one, its
+    /// circles.
+    fn rows(&self) -> Vec<(String, Vec<Target>)> {
+        let item = |i: &Item| Target::Item(i.clone());
+        match &self.content {
+            Content::Home(c) => vec![(String::new(), c.iter().cloned().map(|c| Target::Item(Item::Channel(c))).chain([Target::Add]).collect())],
+            Content::Rows(rows) => rows.iter().filter(|r| !r.items.is_empty()).map(|r| (r.title.clone(), r.items.iter().map(item).collect())).collect(),
+            Content::Channel(p) if !p.videos.is_empty() => {
+                vec![("Vidéos récentes".into(), p.videos.iter().cloned().map(|v| Target::Item(Item::Video(v))).collect())]
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Show `content` instead, the focus on the card it was on if its row
+    /// still has it, wherever both are now.
+    fn update(&mut self, content: Content) {
+        let was = self.rows().into_iter().nth(self.row).and_then(|(title, t)| Some((title, t.get(self.col())?.id()?.to_string())));
+        self.content = content;
+        let Some((title, id)) = was else { return };
+        let rows = self.rows();
+        let Some(row) = rows.iter().position(|(t, _)| *t == title) else { return };
+        if let Some(col) = rows[row].1.iter().position(|t| t.id() == Some(&id)) {
+            self.cols.resize(rows.len(), 0);
+            (self.row, self.cols[row]) = (row, col);
+        }
+    }
 }
 
 /// What a card or a button does.
@@ -134,31 +192,72 @@ enum Target {
     Item(Item),
     Watch(Stream),
     Follow(String),
-    /// The next quality, for every live and video.
+    /// The qualities, in place of the buttons.
     Quality,
+    /// This quality, for every live and video.
+    Choose(Quality),
     Open(Place),
     /// Home's "Add a channel" and "Search": Search, with the keyboard up.
     Add,
+    /// Ask Twitch again.
+    Retry,
+}
+
+impl Target {
+    /// What tells a card from the others of its row.
+    fn id(&self) -> Option<&str> {
+        match self {
+            Target::Item(Item::Live(s)) => Some(&s.login),
+            Target::Item(Item::Channel(c)) => Some(&c.login),
+            Target::Item(Item::Game(g)) => Some(&g.name),
+            Target::Item(Item::Video(v)) => Some(&v.id),
+            Target::Add => Some("+"),
+            _ => None,
+        }
+    }
+
+    /// The address and size of a card's picture; `home`: in a circle.
+    fn picture(&self, home: bool) -> (&str, (u32, u32)) {
+        match self {
+            Target::Item(Item::Channel(c)) if home => (&c.avatar, CIRCLE),
+            Target::Item(Item::Live(s) | Item::Channel(Channel { live: Some(s), .. })) => (&s.thumbnail, WIDE_PICTURE),
+            Target::Item(Item::Channel(c)) => (&c.avatar, CARD_AVATAR),
+            Target::Item(Item::Game(g)) => (&g.box_art, TALL_PICTURE),
+            Target::Item(Item::Video(v)) => (&v.thumbnail, WIDE_PICTURE),
+            _ => ("", WIDE_PICTURE),
+        }
+    }
 }
 
 pub struct App {
     sdk: Option<&'static matte_sdk::App>,
+    /// Where it keeps its files; nowhere in headless runs.
+    dir: Option<PathBuf>,
     ui: slint::Weak<TwitchWindow>,
     twitch: Twitch,
     follows: Follows,
     quality: Quality,
-    /// A live or a video is being asked for: another press does nothing.
-    starting: bool,
+    /// A live or a video is being asked for: which request, and what to
+    /// say meanwhile.
+    starting: Option<(u64, String)>,
     /// Where videos were left (id, ms), the last watched last.
     positions: Vec<(String, i64)>,
     /// The video playing: its id and the address the player was given.
     playing: Option<(String, String)>,
     /// When `positions` was last written.
-    positions_saved: std::time::Instant,
+    positions_saved: Instant,
     pictures: Pictures,
+    /// Pictures came and will be shown in a moment.
+    pictures_due: bool,
     stack: Vec<Page>,
+    /// The last thing searched, to start from.
     query: String,
+    /// Numbers pages and requests.
     serial: u64,
+    /// On screen: not under the player or the keyboard.
+    visible: bool,
+    /// When a key was last pressed.
+    pressed_at: Instant,
     m_buttons: Rc<VecModel<PageButton>>,
     m_cards: Rc<VecModel<Card>>,
     m_shelves: Rc<VecModel<Shelf>>,
@@ -207,41 +306,7 @@ fn main() {
     fonts::load();
     let ui = TwitchWindow::new().expect("window");
     ui.set_reduce_motion(false);
-    let m_buttons = Rc::new(VecModel::default());
-    let m_cards = Rc::new(VecModel::default());
-    let m_shelves = Rc::new(VecModel::default());
-    ui.set_buttons(ModelRc::from(m_buttons.clone()));
-    ui.set_cards(ModelRc::from(m_cards.clone()));
-    ui.set_shelves(ModelRc::from(m_shelves.clone()));
-    let follows = match &headless {
-        Some(_) => Follows::in_memory(Vec::new()),
-        None => Follows::load(std::path::Path::new(DATA)),
-    };
-    let app = App {
-        sdk,
-        ui: ui.as_weak(),
-        twitch: Twitch::default(),
-        follows,
-        quality: match &headless {
-            Some(_) => Quality::Auto,
-            None => load_quality(std::path::Path::new(DATA)),
-        },
-        starting: false,
-        positions: match &headless {
-            Some(_) => Vec::new(),
-            None => load_positions(std::path::Path::new(DATA)),
-        },
-        playing: None,
-        positions_saved: std::time::Instant::now(),
-        pictures: Pictures::new(headless.is_none()),
-        stack: Vec::new(),
-        query: String::new(),
-        serial: 0,
-        m_buttons,
-        m_cards,
-        m_shelves,
-        m_rows: Vec::new(),
-    };
+    let app = App::new(&ui, sdk, sdk.map(|_| PathBuf::from(DATA)));
     APP.with(|a| *a.borrow_mut() = Some(app));
     if let Some(run) = headless {
         ui.show().expect("show");
@@ -263,6 +328,8 @@ fn main() {
             Err(e) => log::warn!("twitch: no player events: {e}"),
         }
     }
+    let tick = slint::Timer::default();
+    tick.start(slint::TimerMode::Repeated, TICK, || with(App::tick));
     ui.show().expect("show");
     if let Err(e) = slint::run_event_loop() {
         log::error!("{e}");
@@ -270,25 +337,19 @@ fn main() {
 }
 
 /// Fetch what `place` shows (blocking: on a thread).
-fn fetch(twitch: &Twitch, place: Place, follows: &[String], query: &str) -> Result<Content, matte_http::Error> {
+fn fetch(twitch: &Twitch, place: Place, follows: &[String], query: &str) -> Result<Content, twitch::Error> {
     let lives = |s: Vec<Stream>| s.into_iter().map(Item::Live).collect::<Vec<_>>();
     Ok(match place {
         Place::Home => {
             let mut c = twitch.channels(follows)?;
+            add_missing(&mut c, follows);
             sort_followed(&mut c);
             Content::Home(c)
         }
         Place::Live => {
-            let mut rows = vec![Row { title: "Le top en ce moment".into(), items: lives(twitch.top_streams(24)?) }];
-            // Then the top categories' lives, a row each; one that fails
-            // is left out.
-            for g in twitch.top_games(6).unwrap_or_default() {
-                match twitch.game_streams(&g.name, ROW) {
-                    Ok(s) if !s.is_empty() => rows.push(Row { title: g.display.clone(), items: lives(s) }),
-                    Ok(_) => {}
-                    Err(e) => log::warn!("twitch: {}: {e}", g.name),
-                }
-            }
+            let Popular { top, categories } = twitch.popular(24, 6, ROW)?;
+            let mut rows = vec![Row { title: "Le top en ce moment".into(), items: lives(top) }];
+            rows.extend(categories.into_iter().map(|(title, s)| Row { title, items: lives(s) }));
             Content::Rows(rows)
         }
         Place::Games => {
@@ -320,7 +381,7 @@ fn fetch(twitch: &Twitch, place: Place, follows: &[String], query: &str) -> Resu
         }
         Place::Channel { login } => match twitch.channel_page(&login)? {
             Some(p) => Content::Channel(p),
-            None => Content::Failed(format!("Il n'y a pas de chaîne \"{login}\" sur Twitch.")),
+            None => Content::Missing,
         },
     })
 }
@@ -389,7 +450,10 @@ impl Hero {
         Hero {
             kicker: "Catégorie".into(),
             title: g.display.clone(),
-            meta: join(&[viewers(g.viewers), "en ce moment".into()]),
+            meta: match viewers(g.viewers) {
+                v if v.is_empty() => v,
+                v => format!("{v} en ce moment"),
+            },
             text: "OK pour voir ses lives.".into(),
             poster: twitch::large(&g.box_art),
             ..Default::default()
@@ -398,14 +462,66 @@ impl Hero {
 }
 
 impl App {
+    pub fn new(ui: &TwitchWindow, sdk: Option<&'static matte_sdk::App>, dir: Option<PathBuf>) -> App {
+        let m_buttons = Rc::new(VecModel::default());
+        let m_cards = Rc::new(VecModel::default());
+        let m_shelves = Rc::new(VecModel::default());
+        ui.set_buttons(ModelRc::from(m_buttons.clone()));
+        ui.set_cards(ModelRc::from(m_cards.clone()));
+        ui.set_shelves(ModelRc::from(m_shelves.clone()));
+        App {
+            sdk,
+            ui: ui.as_weak(),
+            twitch: Twitch::default(),
+            follows: dir.as_deref().map(Follows::load).unwrap_or_default(),
+            quality: dir.as_deref().map(load_quality).unwrap_or_default(),
+            starting: None,
+            positions: dir.as_deref().map(load_positions).unwrap_or_default(),
+            playing: None,
+            positions_saved: Instant::now(),
+            pictures: Pictures::new(sdk.is_some()),
+            pictures_due: false,
+            stack: Vec::new(),
+            query: String::new(),
+            serial: 0,
+            visible: true,
+            pressed_at: Instant::now(),
+            m_buttons,
+            m_cards,
+            m_shelves,
+            m_rows: Vec::new(),
+            dir,
+        }
+    }
+
     fn event(&mut self, e: Event) {
         match e {
             Event::Open(uri) => self.open(uri),
+            Event::Visible(visible) => {
+                self.visible = visible;
+                self.refresh(REFRESH_BACK);
+            }
+            // Keys and what is typed come on another connection than
+            // `Open`: maybe before it.
+            _ if self.stack.is_empty() => {}
             Event::Action(name) => self.action(&name),
             Event::Text(Some(text)) => self.search(text),
-            // Back to Home after playing: who is live may have changed.
-            Event::Visible(true) if self.stack.len() == 1 => self.load(),
             _ => {}
+        }
+    }
+
+    /// Every `TICK`: a page left on screen is kept up to date.
+    fn tick(&mut self) {
+        if self.pressed_at.elapsed() > IDLE {
+            self.refresh(REFRESH);
+        }
+    }
+
+    /// Ask Twitch again for the top page if it asked longer than `age` ago.
+    fn refresh(&mut self, age: Duration) {
+        if self.visible && self.starting.is_none() && self.stack.last().is_some_and(|p| p.asked_at.elapsed() > age) {
+            self.load();
+            self.show();
         }
     }
 
@@ -415,9 +531,11 @@ impl App {
         if self.stack.is_empty() {
             self.go_home();
         }
-        let Some(uri) = uri else { return };
+        self.starting = None;
+        let Some(uri) = uri else { return self.show() };
         let rest = uri.trim_start_matches("twitch:").trim_start_matches("//").trim_start_matches("channel/");
         match twitch::as_login(rest) {
+            Some(login) if self.top().place == (Place::Channel { login: login.clone() }) => self.show(),
             Some(login) => self.push(Place::Channel { login }),
             None => log::warn!("twitch: a link it doesn't know: {uri}"),
         }
@@ -433,8 +551,20 @@ impl App {
 
     fn new_page(&mut self, place: Place) -> Page {
         self.serial += 1;
-        let content = if place == Place::Search && self.query.is_empty() { Content::Nothing } else { Content::Loading };
-        Page { place, content, serial: self.serial, zone: Zone::Rows, button: 0, row: 0, cols: Vec::new() }
+        let query = if place == Place::Search { self.query.clone() } else { String::new() };
+        Page {
+            content: if place == Place::Search && query.is_empty() { Content::Nothing } else { Content::Loading },
+            place,
+            serial: self.serial,
+            asked: 0,
+            asked_at: Instant::now(),
+            query,
+            choosing: false,
+            zone: Zone::Rows,
+            button: 0,
+            row: 0,
+            cols: Vec::new(),
+        }
     }
 
     fn go_home(&mut self) {
@@ -458,6 +588,8 @@ impl App {
             if self.stack.len() == 1 {
                 // A channel may have been followed meanwhile.
                 self.load();
+            } else {
+                self.refresh(REFRESH);
             }
             self.show();
         }
@@ -470,91 +602,122 @@ impl App {
     /// Fetch what the top page shows, on a thread. What it showed stays
     /// until the answer comes, if it showed something.
     fn load(&mut self) {
-        let (place, serial) = (self.top().place.clone(), self.top().serial);
+        self.serial += 1;
+        let asked = self.serial;
         let twitch = self.twitch.clone();
         let follows = self.follows.logins().to_vec();
-        let query = self.query.clone();
-        if self.sdk.is_none() {
-            return; // headless: the demo fills it
+        let headless = self.sdk.is_none();
+        let page = self.top_mut();
+        (page.asked, page.asked_at) = (asked, Instant::now());
+        if headless {
+            return; // the demo fills it
         }
-        match place {
-            Place::Search if query.is_empty() => return,
+        match page.place {
+            Place::Search if page.query.is_empty() => return,
             Place::Home if follows.is_empty() => {
-                self.top_mut().content = Content::Home(Vec::new());
+                page.content = Content::Home(Vec::new());
                 return;
             }
             _ => {}
         }
-        if matches!(self.top().content, Content::Failed(_) | Content::Nothing) {
-            self.top_mut().content = Content::Loading;
+        if matches!(page.content, Content::Failed(_) | Content::Nothing) {
+            page.content = Content::Loading;
         }
+        let (place, query) = (page.place.clone(), page.query.clone());
         std::thread::spawn(move || {
             let content = fetch(&twitch, place, &follows, &query).unwrap_or_else(|e| {
-                log::warn!("twitch: {e}");
-                Content::Failed(format!("Twitch ne répond pas ({e}). Reviens en arrière et réessaie."))
+                log::warn!("twitch: {e:?}");
+                Content::Failed(sentence(&e.to_string()))
             });
-            later(move |a| a.loaded(serial, content));
+            later(move |a| a.loaded(asked, content));
         });
+        slint::Timer::single_shot(PATIENCE, move || with(|a| a.waited(asked)));
     }
 
-    pub fn loaded(&mut self, serial: u64, content: Content) {
-        let Some(page) = self.stack.iter_mut().find(|p| p.serial == serial) else { return };
-        let first = matches!(page.content, Content::Loading);
-        page.content = content;
-        if self.top().serial == serial {
-            if first && matches!(self.top().place, Place::Channel { .. }) {
-                self.focus_first(); // on Watch
-            }
-            if first && self.top().place == Place::Search && !self.rows().is_empty() {
-                let page = self.top_mut();
-                (page.zone, page.row) = (Zone::Rows, 0); // on what was found
-            }
-            self.keep_focus_inside();
-            self.show();
+    /// Question `asked` has waited for `PATIENCE`. Its answer is still
+    /// taken if it comes.
+    fn waited(&mut self, asked: u64) {
+        if self.stack.iter().any(|p| p.asked == asked && p.content == Content::Loading) {
+            let e = twitch::Error::Http(matte_http::Error::Network("no answer yet".into()));
+            self.loaded(asked, Content::Failed(sentence(&e.to_string())));
         }
+    }
+
+    /// The answer to question `asked`.
+    pub fn loaded(&mut self, asked: u64, content: Content) {
+        let on_top = self.top().asked == asked;
+        let button = self.focused_button();
+        let Some(page) = self.stack.iter_mut().find(|p| p.asked == asked) else { return };
+        let first = matches!(page.content, Content::Loading | Content::Failed(_));
+        if !first && matches!(content, Content::Failed(_)) {
+            return; // what it shows is better than an error
+        }
+        page.update(content);
+        if !on_top {
+            return;
+        }
+        let untouched = match page.place {
+            Place::Home => page.zone == Zone::Buttons && page.button == 0,
+            Place::Channel { .. } => page.zone != Zone::Search,
+            Place::Search => !page.rows().is_empty(),
+            _ => false,
+        };
+        if first && untouched {
+            self.focus_first();
+        } else if let Some(i) = button.and_then(|label| self.buttons().iter().position(|(b, _)| b.label == label)) {
+            self.top_mut().button = i;
+        }
+        self.show();
+    }
+
+    /// Which of the buttons has the focus, to find it again after they
+    /// changed.
+    fn focused_button(&self) -> Option<SharedString> {
+        let page = self.top();
+        let focused = (page.zone == Zone::Buttons).then(|| self.buttons().into_iter().nth(page.button))?;
+        focused.map(|(b, _)| b.label)
     }
 
     fn buttons(&self) -> Vec<(PageButton, Target)> {
         let icons = self.ui.upgrade().map(|u| {
             let i = u.global::<Icons>();
-            (i.get_play(), i.get_star(), i.get_check(), i.get_search(), i.get_tv(), i.get_grid(), i.get_monitor())
+            (i.get_play(), i.get_star(), i.get_check(), i.get_search(), i.get_tv(), i.get_grid(), i.get_monitor(), i.get_restart())
         });
-        let (play, star, check, search, tv, grid, monitor) = icons.unwrap_or_default();
+        let (play, star, check, search, tv, grid, monitor, restart) = icons.unwrap_or_default();
         let b = |label: &str, icon: &SharedString, primary| PageButton { label: label.into(), icon: icon.clone(), primary };
         let page = self.top();
+        if page.choosing {
+            let none = SharedString::default();
+            return Quality::ALL.into_iter().map(|q| (b(q.label(), if q == self.quality { &check } else { &none }, false), Target::Choose(q))).collect();
+        }
+        let mut out = Vec::new();
+        if matches!(page.content, Content::Failed(_)) {
+            out.push((b("Réessayer", &restart, true), Target::Retry));
+        }
         match (&page.place, &page.content) {
-            (Place::Home, _) => vec![
+            (Place::Home, _) => out.extend([
                 (b("Lives populaires", &tv, false), Target::Open(Place::Live)),
                 (b("Catégories", &grid, false), Target::Open(Place::Games)),
                 (b("Rechercher", &search, false), Target::Add),
-            ],
+            ]),
+            (Place::Channel { login }, Content::Missing) if self.follows.contains(login) => {
+                out.push((b("Ne plus suivre", &check, false), Target::Follow(login.clone())));
+            }
             (Place::Channel { login }, Content::Channel(p)) => {
-                let mut out = Vec::new();
                 if let Some(s) = &p.channel.live {
                     out.push((b("Regarder le live", &play, true), Target::Watch(s.clone())));
                 }
                 let followed = self.follows.contains(login);
                 out.push((if followed { b("Suivie", &check, false) } else { b("Suivre", &star, false) }, Target::Follow(login.clone())));
                 out.push((b(&format!("Qualité : {}", self.quality.label()), &monitor, false), Target::Quality));
-                out
             }
-            _ => Vec::new(),
+            _ => {}
         }
+        out
     }
 
-    /// The rows of the top page: their titles and what each card does.
-    /// Home has one, its circles.
     fn rows(&self) -> Vec<(String, Vec<Target>)> {
-        let page = self.top();
-        let item = |i: &Item| Target::Item(i.clone());
-        match &page.content {
-            Content::Home(c) => vec![(String::new(), c.iter().cloned().map(|c| Target::Item(Item::Channel(c))).chain([Target::Add]).collect())],
-            Content::Rows(rows) => rows.iter().filter(|r| !r.items.is_empty()).map(|r| (r.title.clone(), r.items.iter().map(item).collect())).collect(),
-            Content::Channel(p) if !p.videos.is_empty() => {
-                vec![("Vidéos récentes".into(), p.videos.iter().cloned().map(|v| Target::Item(Item::Video(v))).collect())]
-            }
-            _ => Vec::new(),
-        }
+        self.top().rows()
     }
 
     fn focused(&self) -> Option<Target> {
@@ -599,7 +762,23 @@ impl App {
         }
     }
 
+    /// Back from the qualities to the buttons, on the one that opened them.
+    fn close_choice(&mut self) {
+        if std::mem::take(&mut self.top_mut().choosing) {
+            let at = self.buttons().iter().position(|(_, t)| *t == Target::Quality);
+            self.top_mut().button = at.unwrap_or(0);
+        }
+    }
+
     pub fn action(&mut self, name: &str) {
+        self.pressed_at = Instant::now();
+        if self.starting.is_some() {
+            if name == "back" {
+                self.starting = None;
+                self.show();
+            }
+            return;
+        }
         self.keep_focus_inside();
         let b = self.buttons().len();
         let lens: Vec<usize> = self.rows().iter().map(|(_, t)| t.len()).collect();
@@ -673,6 +852,14 @@ impl App {
                 }
                 return;
             }
+            (Zone::Buttons, "play" | "play-pause") => {
+                if let Content::Channel(ChannelPage { channel: Channel { live: Some(s), .. }, .. }) = &page.content {
+                    let s = s.clone();
+                    self.watch(s);
+                }
+                return;
+            }
+            (_, "back") if page.choosing => self.close_choice(),
             (_, "back") => {
                 if depth > 1 {
                     self.pop();
@@ -684,6 +871,9 @@ impl App {
                 return;
             }
             _ => return,
+        }
+        if self.top().zone != Zone::Buttons {
+            self.close_choice();
         }
         self.show();
     }
@@ -708,10 +898,21 @@ impl App {
                 self.show();
             }
             Target::Quality => {
-                self.quality = self.quality.next();
-                if self.sdk.is_some() {
-                    save_quality(std::path::Path::new(DATA), self.quality);
+                let at = Quality::ALL.iter().position(|q| *q == self.quality).unwrap_or(0);
+                let page = self.top_mut();
+                (page.choosing, page.button) = (true, at);
+                self.show();
+            }
+            Target::Choose(quality) => {
+                self.quality = quality;
+                if let Some(dir) = &self.dir {
+                    save_quality(dir, quality);
                 }
+                self.close_choice();
+                self.show();
+            }
+            Target::Retry => {
+                self.load();
                 self.show();
             }
             Target::Add => {
@@ -743,28 +944,48 @@ impl App {
         if text.is_empty() {
             return;
         }
-        self.query = text;
+        self.query = text.clone();
         if self.top().place != Place::Search {
-            self.push(Place::Search);
+            return self.push(Place::Search);
         }
         let page = self.top_mut();
-        (page.content, page.zone, page.row) = (Content::Loading, Zone::Search, 0);
+        (page.query, page.content, page.zone, page.row) = (text, Content::Loading, Zone::Search, 0);
         page.cols.clear();
         self.load();
         self.show();
     }
 
+    /// Something is about to be asked to play: the number of the request,
+    /// unless one is under way.
+    fn start(&mut self, what: String) -> Option<u64> {
+        if self.sdk.is_none() || self.starting.is_some() {
+            return None;
+        }
+        self.serial += 1;
+        self.starting = Some((self.serial, what));
+        self.show();
+        Some(self.serial)
+    }
+
+    /// Request `id` has its answer: whether it is still wanted (Back
+    /// gives it up).
+    fn started(&mut self, id: u64) -> bool {
+        let wanted = self.starting.as_ref().is_some_and(|(s, _)| *s == id);
+        if wanted {
+            self.starting = None;
+            self.show();
+        }
+        wanted
+    }
+
     /// Play a live channel with the system player.
     fn watch(&mut self, s: Stream) {
-        if self.sdk.is_none() || self.starting {
-            return;
-        }
-        self.starting = true;
-        self.playing = None;
+        let Some(id) = self.start(format!("Lancement du live de {}...", s.name)) else { return };
         let (twitch, quality) = (self.twitch.clone(), self.quality);
         std::thread::spawn(move || {
             let url = twitch.live_url(&s.login, quality);
             later(move |a| match url {
+                _ if !a.started(id) => {}
                 Ok(url) => a.play(matte_sdk::player::Play {
                     url,
                     title: s.name.clone(),
@@ -777,29 +998,24 @@ impl App {
                     }),
                     ..Default::default()
                 }),
-                Err(e) => {
-                    a.starting = false;
-                    a.toast_error(format!("Impossible de lancer le live de {} : {e}", s.name))
-                }
+                Err(e) => a.toast_error(format!("Impossible de lancer le live de {} : {e}", s.name)),
             });
         });
     }
 
     fn watch_video(&mut self, v: Video, channel: String) {
-        if self.sdk.is_none() || self.starting {
-            return;
-        }
-        self.starting = true;
+        let Some(id) = self.start("Lancement de la vidéo...".into()) else { return };
         let (twitch, quality) = (self.twitch.clone(), self.quality);
         let start_ms = resume_at(&self.positions, &v.id, v.seconds);
         std::thread::spawn(move || {
             let url = twitch.video_url(&v.id, quality);
             later(move |a| match url {
+                _ if !a.started(id) => {}
                 Ok(url) => {
                     if let Some(ms) = start_ms {
                         a.toast(&format!("Reprise à {}", clock(ms)));
                     }
-                    a.playing = Some((v.id.clone(), url.clone()));
+                    let playing = Some((v.id.clone(), url.clone()));
                     a.play(matte_sdk::player::Play {
                         url,
                         start_ms,
@@ -811,18 +1027,16 @@ impl App {
                             ..Default::default()
                         }),
                         ..Default::default()
-                    })
+                    });
+                    a.playing = playing;
                 }
-                Err(e) => {
-                    a.starting = false;
-                    a.toast_error(format!("Impossible de lancer la vidéo : {e}"))
-                }
+                Err(e) => a.toast_error(format!("Impossible de lancer la vidéo : {e}")),
             });
         });
     }
 
     fn play(&mut self, request: matte_sdk::player::Play) {
-        self.starting = false;
+        self.playing = None;
         let Some(sdk) = self.sdk else { return };
         if let Err(e) = sdk.play(&request) {
             log::warn!("twitch: play: {e}");
@@ -848,9 +1062,11 @@ impl App {
         if ended {
             self.playing = None;
         }
-        if ended || self.positions_saved.elapsed() > std::time::Duration::from_secs(15) {
-            self.positions_saved = std::time::Instant::now();
-            save_positions(std::path::Path::new(DATA), &self.positions);
+        if ended || self.positions_saved.elapsed() > Duration::from_secs(15) {
+            self.positions_saved = Instant::now();
+            if let Some(dir) = &self.dir {
+                save_positions(dir, &self.positions);
+            }
         }
     }
 
@@ -868,10 +1084,41 @@ impl App {
         }
     }
 
-    /// A picture came: the cards and the hero that show it.
+    /// A picture came: the cards and the hero that show it, with the
+    /// others that come at the same time.
     pub fn picture_arrived(&mut self) {
-        self.show_cards();
+        if !std::mem::replace(&mut self.pictures_due, true) {
+            slint::Timer::single_shot(PICTURES_TOGETHER, || {
+                with(|a| {
+                    a.pictures_due = false;
+                    a.show_content();
+                })
+            });
+        }
+    }
+
+    /// The hero and the cards, and the pictures they need: the hero's
+    /// first, it is the largest on screen.
+    fn show_content(&mut self) {
+        self.pictures.start_over();
         self.show_hero();
+        self.ask_pictures();
+        self.show_cards();
+    }
+
+    /// Ask for the pictures of the cards on screen, and of those one move
+    /// away: the focused row's first.
+    fn ask_pictures(&mut self) {
+        let (home, rows) = (self.on_home(), self.rows());
+        let row = self.top().row;
+        for i in [Some(row), Some(row + 1), Some(row + 2), row.checked_sub(1)].into_iter().flatten() {
+            let Some((_, targets)) = rows.get(i) else { continue };
+            let col = self.top().cols.get(i).copied().unwrap_or(0);
+            for t in &targets[near(col, targets, home)] {
+                let (url, size) = t.picture(home);
+                self.pictures.get(url, size);
+            }
+        }
     }
 
     fn page_title(&self) -> String {
@@ -952,9 +1199,10 @@ impl App {
         self.keep_focus_inside();
         let page = self.top().clone();
         let home = page.place == Place::Home;
+        ui.set_starting(self.starting.as_ref().map(|(_, what)| what.as_str()).unwrap_or_default().into());
         ui.set_home(home);
         ui.set_search_page(page.place == Place::Search);
-        ui.set_query(self.query.as_str().into());
+        ui.set_query(page.query.as_str().into());
         ui.set_zone(match page.zone {
             Zone::Search => 0,
             Zone::Buttons => 1,
@@ -983,9 +1231,10 @@ impl App {
         let (busy, message, error) = match &page.content {
             Content::Loading => (true, String::new(), false),
             Content::Failed(why) => (false, why.clone(), true),
+            Content::Missing => (false, "Cette chaîne n'est pas sur Twitch : elle a changé de nom, ou elle est fermée ou bannie.".into(), false),
             Content::Nothing => (false, "Écris le nom d'une chaîne, ou son adresse twitch.tv : les chaînes en direct viennent en premier.".into(), false),
             Content::Rows(r) if r.iter().all(|r| r.items.is_empty()) => match page.place {
-                Place::Search => (false, format!("Aucune chaîne trouvée pour \"{}\".", self.query), false),
+                Place::Search => (false, format!("Aucune chaîne trouvée pour \"{}\".", page.query), false),
                 _ => (false, "Personne n'est en direct ici en ce moment.".into(), false),
             },
             Content::Channel(p) if p.videos.is_empty() => (false, "Cette chaîne n'a pas de vidéos à revoir.".into(), false),
@@ -996,8 +1245,7 @@ impl App {
         ui.set_error(error);
         let buttons: Vec<PageButton> = self.buttons().into_iter().map(|(b, _)| b).collect();
         update_model(&self.m_buttons, buttons);
-        self.show_cards();
-        self.show_hero();
+        self.show_content();
     }
 
     fn show_cards(&mut self) {
@@ -1039,46 +1287,36 @@ impl App {
         ui.set_play_hint(live);
     }
 
-    fn card(&mut self, t: &Target, home: bool) -> Card {
+    fn card(&self, t: &Target, home: bool) -> Card {
         let mut card = Card::default();
-        let (url, size) = match t {
+        match t {
             Target::Item(Item::Channel(c)) if home => {
                 card.title = c.name.as_str().into();
-                card.line1 = c.live.as_ref().map(|s| s.game.clone()).filter(|g| !g.is_empty()).unwrap_or_else(|| "Hors ligne".into()).into();
+                card.line1 = match &c.live {
+                    Some(s) if !s.game.is_empty() => s.game.as_str().into(),
+                    Some(s) => viewers(s.viewers).into(),
+                    None if c.missing => "Introuvable".into(),
+                    None => "Hors ligne".into(),
+                };
                 card.live = c.live.is_some();
-                (c.avatar.clone(), CIRCLE)
             }
             Target::Add => {
                 card.title = "Ajouter une chaîne".into();
                 card.add = true;
-                (String::new(), CIRCLE)
             }
-            Target::Item(Item::Live(s)) => {
+            Target::Item(Item::Live(s) | Item::Channel(Channel { live: Some(s), .. })) => {
                 (card.title, card.line1, card.badge, card.live) = (s.name.as_str().into(), s.game.as_str().into(), viewers(s.viewers).into(), true);
-                (s.thumbnail.clone(), WIDE_PICTURE)
             }
-            Target::Item(Item::Game(g)) => {
-                (card.title, card.line1) = (g.display.as_str().into(), viewers(g.viewers).into());
-                (g.box_art.clone(), TALL_PICTURE)
-            }
-            Target::Item(Item::Channel(c)) => match &c.live {
-                Some(s) => {
-                    (card.title, card.line1, card.badge, card.live) = (c.name.as_str().into(), s.game.as_str().into(), viewers(s.viewers).into(), true);
-                    (s.thumbnail.clone(), WIDE_PICTURE)
-                }
-                None => {
-                    (card.title, card.line1, card.round) = (c.name.as_str().into(), followers(c.followers).into(), true);
-                    (c.avatar.clone(), CARD_AVATAR)
-                }
-            },
+            Target::Item(Item::Channel(c)) => (card.title, card.line1, card.round) = (c.name.as_str().into(), followers(c.followers).into(), true),
+            Target::Item(Item::Game(g)) => (card.title, card.line1) = (g.display.as_str().into(), viewers(g.viewers).into()),
             Target::Item(Item::Video(v)) => {
                 (card.title, card.line1, card.badge) = (v.title.as_str().into(), date(&v.published).into(), length(v.seconds).into());
-                (v.thumbnail.clone(), WIDE_PICTURE)
             }
-            _ => (String::new(), WIDE_PICTURE),
-        };
+            _ => {}
+        }
         card.mono = mono(&card.title).into();
-        if let Some(p) = self.pictures.get(&url, size) {
+        let (url, size) = t.picture(home);
+        if let Some(p) = self.pictures.peek(url, size) {
             card.picture = p;
             card.has_picture = true;
         }
@@ -1086,11 +1324,44 @@ impl App {
     }
 }
 
-fn load_quality(dir: &std::path::Path) -> Quality {
+/// Which cards of a row are on screen, or one or two moves from it, its
+/// focus on `col`: a row scrolls to it, but not past its last card.
+/// Home's circles scroll to keep it in the middle.
+fn near(col: usize, targets: &[Target], home: bool) -> Range<usize> {
+    let len = targets.len();
+    let (first, last) = if home {
+        (col.saturating_sub(TALL_SHOWN), col + TALL_SHOWN)
+    } else {
+        let shown = if targets.iter().any(|t| matches!(t, Target::Item(Item::Game(_)))) { TALL_SHOWN } else { WIDE_SHOWN };
+        let left = col.min(len.saturating_sub(shown));
+        (left.saturating_sub(2), left + shown + 1)
+    };
+    first.min(len)..(last + 1).min(len)
+}
+
+/// The followed channels Twitch didn't give, so that they can be seen and
+/// taken off.
+fn add_missing(c: &mut Vec<Channel>, follows: &[String]) {
+    let missing: Vec<Channel> = follows
+        .iter()
+        .filter(|l| !c.iter().any(|c| c.login == **l))
+        .map(|l| Channel { login: l.clone(), name: l.clone(), missing: true, ..Default::default() })
+        .collect();
+    c.extend(missing);
+}
+
+/// A capital and a full stop around what an error says.
+fn sentence(text: &str) -> String {
+    let mut c = text.chars();
+    let first: String = c.next().map(|f| f.to_uppercase().collect()).unwrap_or_default();
+    format!("{first}{}.", c.as_str())
+}
+
+fn load_quality(dir: &Path) -> Quality {
     std::fs::read_to_string(dir.join(QUALITY_FILE)).ok().and_then(|s| Quality::from_label(&s)).unwrap_or_default()
 }
 
-fn load_positions(dir: &std::path::Path) -> Vec<(String, i64)> {
+fn load_positions(dir: &Path) -> Vec<(String, i64)> {
     let text = std::fs::read_to_string(dir.join(POSITIONS_FILE)).unwrap_or_default();
     text.lines()
         .filter_map(|l| {
@@ -1100,9 +1371,9 @@ fn load_positions(dir: &std::path::Path) -> Vec<(String, i64)> {
         .collect()
 }
 
-fn save_positions(dir: &std::path::Path, positions: &[(String, i64)]) {
+fn save_positions(dir: &Path, positions: &[(String, i64)]) {
     let text: String = positions.iter().map(|(id, ms)| format!("{id} {ms}\n")).collect();
-    if let Err(e) = std::fs::write(dir.join(POSITIONS_FILE), text) {
+    if let Err(e) = files::write(&dir.join(POSITIONS_FILE), text.as_bytes()) {
         log::warn!("twitch: keeping where videos were left: {e}");
     }
 }
@@ -1133,19 +1404,20 @@ fn clock(ms: i64) -> String {
     }
 }
 
-fn save_quality(dir: &std::path::Path, q: Quality) {
-    if let Err(e) = std::fs::write(dir.join(QUALITY_FILE), q.label()) {
+fn save_quality(dir: &Path, q: Quality) {
+    if let Err(e) = files::write(&dir.join(QUALITY_FILE), q.label().as_bytes()) {
         log::warn!("twitch: keeping the quality: {e}");
     }
 }
 
-/// Live channels first, the most watched first; then the others by name.
+/// Live channels first, the most watched first; then the others by name,
+/// those Twitch doesn't know last.
 fn sort_followed(c: &mut [Channel]) {
     c.sort_by(|a, b| match (&a.live, &b.live) {
         (Some(x), Some(y)) => y.viewers.cmp(&x.viewers),
         (Some(_), None) => std::cmp::Ordering::Less,
         (None, Some(_)) => std::cmp::Ordering::Greater,
-        (None, None) => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+        (None, None) => (a.missing, a.name.to_lowercase()).cmp(&(b.missing, b.name.to_lowercase())),
     });
 }
 
@@ -1180,7 +1452,8 @@ pub fn short_number(n: u64) -> String {
                 s
             }
         }
-        10_000..=999_999 => format!("{}\u{202f}k", one_decimal(n as f64 / 1000.0)),
+        // From 999 950 it would round to 1000 k.
+        10_000..=999_949 => format!("{}\u{202f}k", one_decimal(n as f64 / 1000.0)),
         _ => format!("{}\u{202f}M", one_decimal(n as f64 / 1_000_000.0)),
     }
 }
@@ -1270,6 +1543,8 @@ mod tests {
         assert_eq!(short_number(12_340), "12,3\u{202f}k");
         assert_eq!(short_number(40_000), "40\u{202f}k");
         assert_eq!(short_number(1_260_000), "1,3\u{202f}M");
+        assert_eq!(short_number(999_949), "999,9\u{202f}k");
+        assert_eq!(short_number(999_950), "1\u{202f}M");
         assert_eq!(viewers(1), "1 spectateur");
     }
 
@@ -1325,5 +1600,227 @@ mod tests {
         sort_followed(&mut c);
         let names: Vec<&str> = c.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(names, ["y", "x", "a", "b"]);
+        add_missing(&mut c, &["0_gone".into(), "a".into()]);
+        sort_followed(&mut c);
+        assert_eq!(c.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["y", "x", "a", "b", "0_gone"]);
+        assert!(c[4].missing);
+    }
+
+    /// An app on its Home, which reaches nothing: the test answers for
+    /// Twitch.
+    fn app(followed: &[&str]) -> (TwitchWindow, App) {
+        headless::install();
+        let ui = TwitchWindow::new().unwrap();
+        let mut a = App::new(&ui, None, None);
+        a.go_home();
+        answer(&mut a, Content::Home(followed.iter().map(|l| channel(l)).collect()));
+        (ui, a)
+    }
+
+    fn channel(login: &str) -> Channel {
+        Channel { login: login.into(), name: login.into(), ..Default::default() }
+    }
+
+    fn lives(title: &str, logins: &[&str]) -> Row {
+        Row {
+            title: title.into(),
+            items: logins.iter().map(|l| Item::Live(Stream { login: l.to_string(), name: l.to_string(), ..Default::default() })).collect(),
+        }
+    }
+
+    fn answer(a: &mut App, content: Content) {
+        let asked = a.top().asked;
+        a.loaded(asked, content);
+    }
+
+    fn labels(a: &App) -> Vec<String> {
+        a.buttons().iter().map(|(b, _)| b.label.to_string()).collect()
+    }
+
+    fn focused_login(a: &App) -> Option<String> {
+        a.focused().and_then(|t| t.id().map(String::from))
+    }
+
+    #[test]
+    fn keys_before_the_start_screen_do_nothing() {
+        headless::install();
+        let ui = TwitchWindow::new().unwrap();
+        let mut a = App::new(&ui, None, None);
+        for e in [Event::Visible(true), Event::Action("ok".into()), Event::Text(Some("a".into()))] {
+            a.event(e);
+        }
+        a.event(Event::Open(None));
+        assert!(a.on_home());
+    }
+
+    #[test]
+    fn home_starts_on_the_followed_channels() {
+        let (_ui, a) = app(&["a", "b"]);
+        assert_eq!(focused_login(&a).as_deref(), Some("a"));
+    }
+
+    #[test]
+    fn the_answer_to_an_older_question_is_dropped() {
+        let (_ui, mut a) = app(&[]);
+        a.search("first".into());
+        let first = a.top().asked;
+        a.search("second".into());
+        answer(&mut a, Content::Rows(vec![lives("En direct", &["second"])]));
+        a.loaded(first, Content::Rows(vec![lives("En direct", &["first"])]));
+        assert_eq!(focused_login(&a).as_deref(), Some("second"));
+    }
+
+    #[test]
+    fn a_page_keeps_what_it_shows_when_asking_again_fails() {
+        let (_ui, mut a) = app(&["a"]);
+        a.load();
+        answer(&mut a, Content::Failed("no".into()));
+        assert_eq!(focused_login(&a).as_deref(), Some("a"));
+        assert_eq!(labels(&a), ["Lives populaires", "Catégories", "Rechercher"]);
+    }
+
+    #[test]
+    fn a_page_that_failed_can_ask_again() {
+        let (_ui, mut a) = app(&[]);
+        a.push(Place::Live);
+        answer(&mut a, Content::Failed("no".into()));
+        assert_eq!(labels(&a), ["Réessayer"]);
+        let before = a.top().asked;
+        a.action("ok");
+        assert_ne!(a.top().asked, before);
+        a.top_mut().content = Content::Loading; // what `load` does on a box
+        answer(&mut a, Content::Rows(vec![lives("Top", &["x"])]));
+        assert_eq!(focused_login(&a).as_deref(), Some("x"));
+    }
+
+    #[test]
+    fn a_late_answer_takes_the_place_of_the_error() {
+        let (_ui, mut a) = app(&["a"]);
+        a.push(Place::Live);
+        let asked = a.top().asked;
+        a.waited(asked);
+        assert_eq!(labels(&a), ["Réessayer"]);
+        a.loaded(asked, Content::Rows(vec![lives("Top", &["x"])]));
+        assert_eq!(focused_login(&a).as_deref(), Some("x"));
+        a.waited(asked);
+        assert!(a.buttons().is_empty(), "answered: nothing to say");
+    }
+
+    #[test]
+    fn the_focus_follows_its_card_when_a_page_is_refreshed() {
+        let (_ui, mut a) = app(&[]);
+        a.push(Place::Live);
+        answer(&mut a, Content::Rows(vec![lives("Top", &["a", "b", "c"]), lives("Chess", &["d", "e"])]));
+        for key in ["down", "right"] {
+            a.action(key);
+        }
+        assert_eq!(focused_login(&a).as_deref(), Some("e"));
+        a.load();
+        answer(&mut a, Content::Rows(vec![lives("Top", &["b", "a"]), lives("Art", &["z"]), lives("Chess", &["e", "d"])]));
+        assert_eq!((focused_login(&a).as_deref(), a.top().row, a.top().col()), (Some("e"), 2, 0));
+        a.load();
+        answer(&mut a, Content::Rows(vec![lives("Top", &["b"])]));
+        assert_eq!(focused_login(&a).as_deref(), Some("b"), "its row is gone: somewhere that exists");
+    }
+
+    #[test]
+    fn a_button_keeps_the_focus_when_the_live_ends() {
+        let (_ui, mut a) = app(&[]);
+        a.push(Place::Channel { login: "a".into() });
+        let live = Channel { live: Some(Stream::default()), ..channel("a") };
+        answer(&mut a, Content::Channel(ChannelPage { channel: live, videos: Vec::new() }));
+        assert_eq!(labels(&a), ["Regarder le live", "Suivre", "Qualité : Auto"]);
+        a.action("right");
+        a.load();
+        answer(&mut a, Content::Channel(ChannelPage { channel: channel("a"), videos: Vec::new() }));
+        a.action("ok");
+        assert_eq!(labels(&a), ["Suivie", "Qualité : Auto"], "on Follow still");
+    }
+
+    #[test]
+    fn a_button_of_home_keeps_the_focus_when_it_is_refreshed() {
+        let (_ui, mut a) = app(&["a"]);
+        for key in ["down", "right"] {
+            a.action(key);
+        }
+        a.load();
+        answer(&mut a, Content::Home(vec![channel("a"), channel("b")]));
+        a.action("ok");
+        assert_eq!(a.top().place, Place::Games);
+    }
+
+    #[test]
+    fn a_quality_is_chosen_from_their_list() {
+        let (_ui, mut a) = app(&[]);
+        a.push(Place::Channel { login: "a".into() });
+        answer(&mut a, Content::Channel(ChannelPage { channel: channel("a"), videos: Vec::new() }));
+        for key in ["right", "ok", "right", "right", "right"] {
+            a.action(key);
+        }
+        assert_eq!(labels(&a), Quality::ALL.map(Quality::label));
+        a.action("ok");
+        assert_eq!((a.quality, labels(&a)), (Quality::P720, vec!["Suivre".to_string(), "Qualité : 720p".into()]));
+        for key in ["ok", "left", "back"] {
+            a.action(key);
+        }
+        assert_eq!((a.quality, a.top().button, a.stack.len()), (Quality::P720, 1, 2), "Back changes nothing");
+        a.action("ok");
+        a.action("up");
+        assert_eq!(labels(&a).len(), 2, "elsewhere: closed");
+    }
+
+    #[test]
+    fn a_channel_twitch_lost_can_be_unfollowed() {
+        let (_ui, mut a) = app(&[]);
+        a.follows.toggle("gone");
+        a.push(Place::Channel { login: "gone".into() });
+        answer(&mut a, Content::Missing);
+        assert_eq!(labels(&a), ["Ne plus suivre"]);
+        a.action("ok");
+        assert!(a.follows.logins().is_empty() && a.buttons().is_empty());
+        a.action("back");
+        assert!(a.on_home());
+    }
+
+    #[test]
+    fn each_search_page_keeps_what_it_looked_for() {
+        let (_ui, mut a) = app(&[]);
+        a.search("one".into());
+        answer(&mut a, Content::Rows(vec![lives("En direct", &["x"])]));
+        a.action("ok");
+        a.search("two".into());
+        a.action("back");
+        a.action("back");
+        assert_eq!((a.top().query.as_str(), a.query.as_str()), ("one", "two"));
+    }
+
+    #[test]
+    fn back_gives_up_what_is_about_to_play() {
+        let (_ui, mut a) = app(&["a"]);
+        a.starting = Some((7, "...".into()));
+        a.action("ok");
+        assert!(a.on_home() && a.starting.is_some(), "nothing else meanwhile");
+        a.action("back");
+        assert!(!a.started(7), "its answer is dropped");
+    }
+
+    #[test]
+    fn a_link_to_the_page_on_screen_adds_none() {
+        let (_ui, mut a) = app(&[]);
+        for uri in ["twitch:a", "twitch://channel/a", "https://www.twitch.tv/a", "https://www.twitch.tv/videos/1"] {
+            a.open(Some(uri.into()));
+        }
+        assert_eq!(a.stack.len(), 2);
+    }
+
+    #[test]
+    fn pictures_are_asked_for_what_is_near_the_screen() {
+        let row = |n: usize| (0..n).map(|i| Target::Item(Item::Live(Stream { login: i.to_string(), ..Default::default() }))).collect::<Vec<_>>();
+        assert_eq!(near(0, &row(16), false), 0..7);
+        assert_eq!(near(8, &row(16), false), 6..15);
+        assert_eq!(near(15, &row(16), false), 9..16, "the row stops at its last card");
+        assert_eq!(near(0, &row(3), false), 0..3);
+        assert_eq!(near(0, &[], false), 0..0);
+        assert_eq!(near(20, &row(100), true), 12..29);
     }
 }

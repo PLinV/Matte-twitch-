@@ -11,7 +11,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use matte_http::{Client, Error};
+use matte_http::Client;
 use serde_json::{json, Value};
 
 /// The Client-ID of Twitch's own web player: the GraphQL API answers it
@@ -28,13 +28,50 @@ const RETRY: Duration = Duration::from_millis(700);
 const PLAYER_TYPES: [&str; 3] = ["embed", "site", "popout"];
 /// The most an answer may weigh.
 const LIMIT: u64 = 4 << 20;
-/// How many streams, categories or videos a page asks for.
-pub const PAGE: usize = 40;
+/// How many videos a channel's page asks for.
+const VIDEOS: usize = 40;
+/// First parts of twitch.tv addresses that aren't channels.
+const NOT_CHANNELS: [&str; 10] = ["videos", "directory", "search", "settings", "downloads", "jobs", "turbo", "p", "popout", "embed"];
 
 /// Thumbnails are asked at this size (16:9), box art at its own.
 const THUMB: (u32, u32) = (640, 360);
 const BOX_ART: (u32, u32) = (285, 380);
 const AVATAR: u32 = 150;
+/// In the address of a video's picture while Twitch makes it.
+const NO_PICTURE: &str = "/_404/";
+
+/// Why there is no answer, or nothing to play. Shown to the viewer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Error {
+    /// No answer, or a refusal.
+    Http(matte_http::Error),
+    /// Twitch answered, but not what was asked: its own words.
+    Answer(String),
+    /// It doesn't play here, and why.
+    Unplayable(String),
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        use matte_http::Error as Http;
+        match self {
+            Error::Http(Http::Network(_)) => write!(f, "Twitch ne répond pas : vérifie la connexion de la box"),
+            Error::Http(Http::Certificate) => write!(f, "la connexion à Twitch n'est pas sûre : vérifie la date et l'heure de la box"),
+            Error::Http(Http::Status(429)) => write!(f, "Twitch demande d'attendre un peu"),
+            Error::Http(Http::Status(s @ 500..=599)) => write!(f, "Twitch a un problème en ce moment (erreur {s})"),
+            Error::Http(Http::Status(s)) => write!(f, "Twitch refuse la demande (erreur {s})"),
+            Error::Http(Http::TooLarge) => write!(f, "Twitch a envoyé une réponse trop grosse"),
+            Error::Answer(_) => write!(f, "Twitch a répondu autre chose que prévu"),
+            Error::Unplayable(why) => write!(f, "{why}"),
+        }
+    }
+}
+
+impl From<matte_http::Error> for Error {
+    fn from(e: matte_http::Error) -> Self {
+        Error::Http(e)
+    }
+}
 
 /// A channel that is live.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -67,6 +104,9 @@ pub struct Channel {
     pub followers: u64,
     /// What it streams now, if it is live.
     pub live: Option<Stream>,
+    /// Followed, but Twitch doesn't know it any more: renamed, closed or
+    /// banned.
+    pub missing: bool,
 }
 
 /// A past broadcast, a highlight or an upload.
@@ -89,11 +129,20 @@ pub struct ChannelPage {
     pub videos: Vec<Video>,
 }
 
+/// The most watched lives, and those of the most watched categories, by
+/// their names.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Popular {
+    pub top: Vec<Stream>,
+    pub categories: Vec<(String, Vec<Stream>)>,
+}
+
 #[derive(Clone)]
 pub struct Twitch {
     http: Client,
     gql: String,
     home: String,
+    usher: String,
     /// The Client-ID read again from twitch.tv, once the built-in one is
     /// refused.
     client_id: Arc<Mutex<Option<String>>>,
@@ -101,7 +150,7 @@ pub struct Twitch {
 
 impl Default for Twitch {
     fn default() -> Self {
-        Twitch::at(GQL, HOME)
+        Twitch::at(GQL, HOME, USHER)
     }
 }
 
@@ -141,6 +190,26 @@ fn n(v: &Value, path: &[&str]) -> u64 {
     v.as_u64().unwrap_or_default()
 }
 
+/// A connection that must be there: without it, an answer with an error
+/// in it would pass for an empty list.
+fn connection<'a>(d: &'a Value, name: &str) -> Result<&'a Value, Error> {
+    let v = &d[name];
+    match v["edges"].is_array() {
+        true => Ok(v),
+        false => Err(Error::Answer(format!("no {name}"))),
+    }
+}
+
+/// A text without its emojis, which Matte's fonts don't have: they would
+/// leave holes in it.
+fn plain(text: &str) -> String {
+    let emoji = |c: char| matches!(c, '\u{1F000}'..='\u{1FAFF}' | '\u{2600}'..='\u{27BF}' | '\u{2B00}'..='\u{2BFF}' | '\u{FE00}'..='\u{FE0F}' | '\u{200D}' | '\u{20E3}' | '\u{E0000}'..='\u{E007F}');
+    if !text.contains(emoji) {
+        return text.trim().to_string();
+    }
+    text.replace(emoji, " ").split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// The nodes of a GraphQL connection (`{ edges: [{ node }] }`).
 fn nodes(v: &Value) -> impl Iterator<Item = &Value> {
     v["edges"].as_array().into_iter().flatten().map(|e| &e["node"]).filter(|n| n.is_object())
@@ -155,7 +224,7 @@ pub fn parse_stream(v: &Value) -> Option<Stream> {
     Some(Stream {
         name: or(s(v, &["broadcaster", "displayName"]), &login),
         login,
-        title: s(v, &["title"]),
+        title: plain(&s(v, &["title"])),
         game: or(s(v, &["game", "displayName"]), &s(v, &["game", "name"])),
         viewers: n(v, &["viewersCount"]),
         thumbnail: s(v, &["previewImageURL"]),
@@ -174,13 +243,13 @@ pub fn parse_channel(v: &Value) -> Option<Channel> {
     let live = v["stream"].is_object().then(|| Stream {
         login: login.clone(),
         name: name.clone(),
-        title: s(v, &["stream", "title"]),
+        title: plain(&s(v, &["stream", "title"])),
         game: or(s(v, &["stream", "game", "displayName"]), &s(v, &["stream", "game", "name"])),
         viewers: n(v, &["stream", "viewersCount"]),
         thumbnail: s(v, &["stream", "previewImageURL"]),
         avatar: avatar.clone(),
     });
-    Some(Channel { login, name, description: s(v, &["description"]), avatar, followers: n(v, &["followers", "totalCount"]), live })
+    Some(Channel { login, name, description: plain(&s(v, &["description"])), avatar, followers: n(v, &["followers", "totalCount"]), live, missing: false })
 }
 
 pub fn parse_game(v: &Value) -> Option<Game> {
@@ -198,7 +267,7 @@ pub fn parse_video(v: &Value) -> Option<Video> {
     }
     Some(Video {
         id,
-        title: s(v, &["title"]),
+        title: or(plain(&s(v, &["title"])), "Sans titre"),
         game: or(s(v, &["game", "displayName"]), &s(v, &["game", "name"])),
         seconds: n(v, &["lengthSeconds"]),
         views: n(v, &["viewCount"]),
@@ -233,14 +302,26 @@ pub fn encode(v: &str) -> String {
     out
 }
 
+/// What follows `twitch.tv/` in an address, if it is one.
+fn address(typed: &str) -> Option<&str> {
+    let (host, path) = typed.split_once("twitch.tv/")?;
+    let host = host.trim_start_matches("https://").trim_start_matches("http://");
+    (host.is_empty() || host.ends_with('.')).then_some(path)
+}
+
 /// A login as Twitch accepts it: letters, digits and `_`, lower case.
-/// Also the last part of a twitch.tv address, with or without its
-/// query or a trailing `/`.
+/// Also the channel of a twitch.tv address, whatever page of the channel
+/// it is.
 pub fn as_login(typed: &str) -> Option<String> {
-    let l = typed.trim().trim_start_matches('@').to_lowercase();
-    let l = l.split(['?', '#']).next().unwrap_or_default().trim_end_matches('/');
-    let l = l.rsplit('/').next().unwrap_or(l).to_string();
-    (!l.is_empty() && l.len() <= 25 && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')).then_some(l)
+    let typed = typed.trim().to_lowercase();
+    let path = address(&typed);
+    let l = path.unwrap_or(&typed).split(['?', '#']).next().unwrap_or_default();
+    let l = match path {
+        Some(_) => l.split('/').next().unwrap_or_default(),
+        None => l.trim_end_matches('/').trim_start_matches('@'),
+    };
+    let known = !l.is_empty() && l.len() <= 25 && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    (known && !(path.is_some() && NOT_CHANNELS.contains(&l))).then(|| l.to_string())
 }
 
 /// The most a picture may be tall, by the viewer's choice.
@@ -287,11 +368,6 @@ impl Quality {
         }
     }
 
-    pub fn next(self) -> Quality {
-        let i = Self::ALL.iter().position(|q| *q == self).unwrap_or(0);
-        Self::ALL[(i + 1) % Self::ALL.len()]
-    }
-
     pub fn from_label(s: &str) -> Option<Quality> {
         Self::ALL.into_iter().find(|q| q.label() == s.trim())
     }
@@ -302,6 +378,7 @@ impl Quality {
 pub struct Variant {
     pub url: String,
     pub bandwidth: u64,
+    /// Of the picture's shorter side: 1080 for 1080p, upright or not.
     pub height: u32,
 }
 
@@ -314,7 +391,7 @@ pub fn variants(master: &str) -> Vec<Variant> {
         if let Some(attrs) = line.strip_prefix("#EXT-X-STREAM-INF:") {
             let get = |key: &str| attrs.split(',').find_map(|a| a.strip_prefix(key)?.strip_prefix('='));
             let bandwidth = get("BANDWIDTH").and_then(|b| b.parse().ok()).unwrap_or(0);
-            let height = get("RESOLUTION").and_then(|r| r.split_once('x')).and_then(|(_, h)| h.parse().ok());
+            let height = get("RESOLUTION").and_then(|r| r.split_once('x')).and_then(|(w, h)| Some(w.parse::<u32>().ok()?.min(h.parse().ok()?)));
             pending = height.map(|h| (bandwidth, h));
         } else if !line.starts_with('#') {
             if let Some((bandwidth, height)) = pending.take() {
@@ -345,20 +422,20 @@ fn restrictions(token: &str) -> (Option<String>, bool) {
 
 /// The error for a token Twitch says can't play.
 fn forbidden(reason: String) -> Error {
-    Error::Network(match reason.is_empty() {
-        true => "Twitch ne la montre pas ici".into(),
-        false => format!("Twitch ne la montre pas ici ({reason})"),
+    Error::Unplayable(match reason.is_empty() {
+        true => "Twitch ne le montre pas ici".into(),
+        false => format!("Twitch ne le montre pas ici ({reason})"),
     })
 }
 
 /// What may go by itself if asked again a moment later.
-fn transient(e: &Error) -> bool {
-    matches!(e, Error::Network(_) | Error::Status(429 | 500..=599))
+fn transient(e: &matte_http::Error) -> bool {
+    matches!(e, matte_http::Error::Network(_) | matte_http::Error::Status(429 | 500..=599))
 }
 
 /// What the GraphQL API answers a Client-ID it doesn't take.
-fn refused(e: &Error) -> bool {
-    matches!(e, Error::Status(400 | 401 | 403 | 410))
+fn refused(e: &matte_http::Error) -> bool {
+    matches!(e, matte_http::Error::Status(400 | 401 | 403 | 410))
 }
 
 /// The Client-ID in twitch.tv's page: `clientId="..."`.
@@ -369,9 +446,10 @@ fn client_id_in(page: &str) -> Option<String> {
 }
 
 impl Twitch {
-    /// A Twitch whose GraphQL API and page are at these addresses.
-    fn at(gql: &str, home: &str) -> Self {
-        Twitch { http: Client::default(), gql: gql.into(), home: home.into(), client_id: Arc::default() }
+    /// A Twitch whose GraphQL API, page and playlists are at these
+    /// addresses.
+    fn at(gql: &str, home: &str, usher: &str) -> Self {
+        Twitch { http: Client::default(), gql: gql.into(), home: home.into(), usher: usher.into(), client_id: Arc::default() }
     }
 
     fn client_id(&self) -> String {
@@ -397,7 +475,7 @@ impl Twitch {
     /// A body posted to the GraphQL API: asked again once what failed for
     /// a moment, and with twitch.tv's Client-ID of now if the one used is
     /// refused.
-    fn post(&self, body: &str) -> Result<Vec<u8>, Error> {
+    fn post(&self, body: &str) -> Result<Vec<u8>, matte_http::Error> {
         let once = |id: &str| {
             let headers = vec![("Client-ID".to_string(), id.to_string())];
             match self.http.post(&self.gql, &headers, body, LIMIT) {
@@ -419,25 +497,34 @@ impl Twitch {
         }
     }
 
-    /// One GraphQL query; its `data`, or the first error as a network error.
+    /// One GraphQL query; its `data`, or the first error if there is none.
     fn query(&self, query: &str, variables: Value) -> Result<Value, Error> {
         let body = json!({ "query": query, "variables": variables }).to_string();
         let bytes = self.post(&body)?;
-        let v: Value = serde_json::from_slice(&bytes).map_err(|e| Error::Network(format!("Twitch answered something unexpected: {e}")))?;
+        let v: Value = serde_json::from_slice(&bytes).map_err(|e| Error::Answer(e.to_string()))?;
         if let Some(e) = v["errors"].as_array().and_then(|e| e.first()) {
             if v["data"].is_null() {
-                return Err(Error::Network(format!("Twitch: {}", s(e, &["message"]))));
+                return Err(Error::Answer(s(e, &["message"])));
             }
             log::warn!("twitch: partial answer: {}", s(e, &["message"]));
         }
         Ok(v["data"].clone())
     }
 
-    /// The live channels with the most viewers.
-    pub fn top_streams(&self, first: usize) -> Result<Vec<Stream>, Error> {
-        let q = format!("query($first: Int!) {{ streams(first: $first, options: {{ sort: VIEWER_COUNT }}) {{ edges {{ node {{ {} }} }} }} }}", stream_fields());
-        let d = self.query(&q, json!({ "first": first }))?;
-        Ok(nodes(&d["streams"]).filter_map(parse_stream).collect())
+    /// The live channels with the most viewers, and those of the
+    /// `categories` most watched categories. One request: one for each category takes seconds.
+    pub fn popular(&self, first: usize, categories: usize, each: usize) -> Result<Popular, Error> {
+        let q = format!(
+            "query($first: Int!, $categories: Int!, $each: Int!) {{ \
+             streams(first: $first, options: {{ sort: VIEWER_COUNT }}) {{ edges {{ node {{ {f} }} }} }} \
+             games(first: $categories, options: {{ sort: VIEWER_COUNT }}) {{ edges {{ node {{ name displayName \
+             streams(first: $each, options: {{ sort: VIEWER_COUNT }}) {{ edges {{ node {{ {f} }} }} }} }} }} }} }}",
+            f = stream_fields()
+        );
+        let d = self.query(&q, json!({ "first": first, "categories": categories, "each": each }))?;
+        let top = nodes(connection(&d, "streams")?).filter_map(parse_stream).collect();
+        let games = nodes(&d["games"]).filter_map(|g| Some((parse_game(g)?.display, nodes(&g["streams"]).filter_map(parse_stream).collect()))).collect();
+        Ok(Popular { top, categories: games })
     }
 
     /// The categories with the most viewers.
@@ -448,7 +535,7 @@ impl Twitch {
             h = BOX_ART.1
         );
         let d = self.query(&q, json!({ "first": first }))?;
-        Ok(nodes(&d["games"]).filter_map(parse_game).collect())
+        Ok(nodes(connection(&d, "games")?).filter_map(parse_game).collect())
     }
 
     /// A category's live channels, the most watched first.
@@ -471,7 +558,8 @@ impl Twitch {
         for chunk in logins.chunks(100) {
             let q = format!("query($logins: [String!]) {{ users(logins: $logins) {{ {} }} }}", user_fields());
             let d = self.query(&q, json!({ "logins": chunk }))?;
-            out.extend(d["users"].as_array().into_iter().flatten().filter_map(parse_channel));
+            let users = d["users"].as_array().ok_or_else(|| Error::Answer("no users".into()))?;
+            out.extend(users.iter().filter_map(parse_channel));
         }
         Ok(out)
     }
@@ -479,16 +567,19 @@ impl Twitch {
     /// Channels whose name matches `text`; the one with exactly that login
     /// first, if there is one.
     pub fn search(&self, text: &str) -> Result<Vec<Channel>, Error> {
+        let login = as_login(text);
+        // Twitch finds nothing for an address.
+        let text = login.as_deref().filter(|_| text.contains('/')).unwrap_or(text);
         let q = format!("query($q: String!, $first: Int!) {{ searchUsers(userQuery: $q, first: $first) {{ edges {{ node {{ {} }} }} }} }}", user_fields());
-        let found = self.query(&q, json!({ "q": text, "first": 30 }));
+        let found = self.query(&q, json!({ "q": text, "first": 30 })).and_then(|d| Ok(connection(&d, "searchUsers")?.clone()));
         let mut out: Vec<Channel> = match &found {
-            Ok(d) => nodes(&d["searchUsers"]).filter_map(parse_channel).collect(),
+            Ok(d) => nodes(d).filter_map(parse_channel).collect(),
             Err(e) => {
                 log::warn!("twitch: search: {e}");
                 Vec::new()
             }
         };
-        if let Some(login) = as_login(text) {
+        if let Some(login) = login {
             if !out.iter().any(|c| c.login == login) {
                 if let Ok(mut exact) = self.channels(&[login]) {
                     out.splice(0..0, exact.drain(..));
@@ -510,9 +601,13 @@ impl Twitch {
             w = THUMB.0,
             h = THUMB.1
         );
-        let d = self.query(&q, json!({ "login": login, "first": PAGE }))?;
+        let d = self.query(&q, json!({ "login": login, "first": VIDEOS }))?;
         let Some(channel) = parse_channel(&d["user"]) else { return Ok(None) };
-        let videos = nodes(&d["user"]["videos"]).filter_map(parse_video).collect();
+        let mut videos: Vec<Video> = nodes(&d["user"]["videos"]).filter_map(parse_video).collect();
+        // The video of a live still going has no picture yet: the live's.
+        for v in videos.iter_mut().filter(|v| v.thumbnail.contains(NO_PICTURE)) {
+            v.thumbnail = channel.live.as_ref().map(|s| s.thumbnail.clone()).unwrap_or_default();
+        }
         Ok(Some(ChannelPage { channel, videos }))
     }
 
@@ -530,7 +625,7 @@ impl Twitch {
                 }
             }
         }
-        Err(failed.unwrap_or_else(|| Error::Network("Twitch gave no playback token".into())))
+        Err(failed.unwrap_or_else(|| Error::Answer("no playback token".into())))
     }
 
     fn token_for(&self, login: Option<&str>, video: Option<&str>, player: &str) -> Result<(String, String), Error> {
@@ -550,7 +645,7 @@ impl Twitch {
         let t = if login.is_some() { &d["streamPlaybackAccessToken"] } else { &d["videoPlaybackAccessToken"] };
         let (value, sig) = (s(t, &["value"]), s(t, &["signature"]));
         if value.is_empty() || sig.is_empty() {
-            return Err(Error::Network("Twitch gave no playback token".into()));
+            return Err(Error::Answer("no playback token".into()));
         }
         Ok((value, sig))
     }
@@ -564,14 +659,20 @@ impl Twitch {
             return Err(forbidden(reason));
         }
         let master = format!(
-            "{USHER}/api/channel/hls/{login}.m3u8?{}",
+            "{}/api/channel/hls/{login}.m3u8?{}",
+            self.usher,
             usher_params(
                 ("token", &token),
                 ("sig", &sig),
                 &[("fast_bread", "true"), ("player_backend", "mediaplayer"), ("playlist_include_framerate", "true")]
             )
         );
-        Ok(self.rendition(master, quality))
+        let text = match self.playlist(&master) {
+            // What usher says of a channel that isn't live.
+            Err(matte_http::Error::Status(404)) => return Err(Error::Unplayable("ce live est terminé".into())),
+            r => r,
+        };
+        Ok(rendition(master, text, quality))
     }
 
     /// The HLS playlist of a past broadcast.
@@ -581,45 +682,44 @@ impl Twitch {
         if let Some(reason) = forbidden_for {
             return Err(forbidden(reason));
         }
-        let master = format!("{USHER}/vod/{id}.m3u8?{}", usher_params(("nauth", &token), ("nauthsig", &sig), &[("player_backend", "mediaplayer")]));
+        let master = format!("{}/vod/{id}.m3u8?{}", self.usher, usher_params(("nauth", &token), ("nauthsig", &sig), &[("player_backend", "mediaplayer")]));
         // Kept for subscribers, some renditions or all of them: all, if
         // Twitch doesn't give the playlist.
-        if for_subscribers {
-            if let Err(Error::Status(403)) = self.http.get(&master, &Vec::new(), LIMIT) {
-                return Err(Error::Network("elle est réservée aux abonnés de la chaîne".into()));
-            }
-        }
-        Ok(self.rendition(master, quality))
+        let text = match self.playlist(&master) {
+            Err(matte_http::Error::Status(403)) if for_subscribers => return Err(Error::Unplayable("elle est réservée aux abonnés de la chaîne".into())),
+            Err(matte_http::Error::Status(404)) => return Err(Error::Unplayable("elle n'est plus sur Twitch".into())),
+            r => r,
+        };
+        Ok(rendition(master, text, quality))
     }
 
-    /// In Auto, the master playlist, for the player to move between its
-    /// renditions; else the playlist of the one asked for. The master
-    /// playlist if that fails, so that it plays anyway.
-    fn rendition(&self, master: String, quality: Quality) -> String {
-        if quality == Quality::Auto {
-            return master;
-        }
-        let got = match self.http.get(&master, &Vec::new(), LIMIT) {
+    /// A playlist, asked again once if it failed for a moment.
+    fn playlist(&self, url: &str) -> Result<String, matte_http::Error> {
+        let got = match self.http.get(url, &Vec::new(), LIMIT) {
             Err(e) if transient(&e) => {
                 std::thread::sleep(RETRY);
-                self.http.get(&master, &Vec::new(), LIMIT)
+                self.http.get(url, &Vec::new(), LIMIT)
             }
             r => r,
         };
-        let text = match got {
-            Ok(b) => String::from_utf8_lossy(&b).into_owned(),
-            Err(e) => {
-                log::warn!("twitch: the renditions: {e}");
-                return master;
-            }
-        };
-        match choose(&variants(&text), quality) {
-            Some(v) => {
-                log::info!("twitch: playing {}p at {} b/s", v.height, v.bandwidth);
-                v.url.clone()
-            }
-            None => master,
+        got.map(|b| String::from_utf8_lossy(&b).into_owned())
+    }
+}
+
+/// In Auto, the master playlist, for the player to move between its
+/// renditions; else the playlist of the one asked for. The master
+/// playlist if its text didn't come, so that it plays anyway.
+fn rendition(master: String, text: Result<String, matte_http::Error>, quality: Quality) -> String {
+    let text = text.unwrap_or_else(|e| {
+        log::warn!("twitch: the renditions: {e}");
+        String::new()
+    });
+    match choose(&variants(&text), quality) {
+        Some(v) => {
+            log::info!("twitch: playing {}p at {} b/s", v.height, v.bandwidth);
+            v.url.clone()
         }
+        None => master,
     }
 }
 
@@ -682,6 +782,12 @@ mod tests {
         assert_eq!(as_login("https://www.twitch.tv/squeezie"), Some("squeezie".into()));
         assert_eq!(as_login("https://www.twitch.tv/squeezie/"), Some("squeezie".into()));
         assert_eq!(as_login("twitch.tv/zerator?ref=x"), Some("zerator".into()));
+        assert_eq!(as_login("https://www.twitch.tv/squeezie/videos?filter=all"), Some("squeezie".into()));
+        assert_eq!(as_login("https://m.twitch.tv/squeezie"), Some("squeezie".into()));
+        assert_eq!(as_login("https://www.twitch.tv/videos/2967033037"), None, "a video, not a channel");
+        assert_eq!(as_login("https://www.twitch.tv/directory/category/chess"), None);
+        assert_eq!(as_login("videos"), Some("videos".into()), "typed, it is a name");
+        assert_eq!(as_login("https://nottwitch.tv/squeezie"), None);
         assert_eq!(as_login("two words"), None);
         assert_eq!(as_login(""), None);
     }
@@ -729,7 +835,8 @@ mod tests {
         assert_eq!(choose(&v, Quality::Source).unwrap().url, "https://x/source.m3u8");
         assert_eq!(choose(&v, Quality::P1080).unwrap().url, "https://x/source.m3u8");
         assert_eq!(choose(&v, Quality::P360).unwrap().url, "https://x/480p30.m3u8", "the smallest there is");
-        assert_eq!(Quality::P160.next(), Quality::Auto);
+        let upright = variants("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=1080x1920\nhttps://x/a.m3u8\n");
+        assert_eq!(upright[0].height, 1080, "upright, 1080p too");
         for q in Quality::ALL {
             assert_eq!(Quality::from_label(&format!("{}\n", q.label())), Some(q));
         }
@@ -793,6 +900,14 @@ mod tests {
         (base, asked)
     }
 
+    fn at(base: &str) -> Twitch {
+        Twitch::at(&format!("{base}/gql"), &format!("{base}/"), &format!("{base}/usher"))
+    }
+
+    fn top(t: &Twitch) -> Result<Vec<Stream>, Error> {
+        t.popular(1, 0, 0).map(|p| p.top)
+    }
+
     const TOP: &str = r#"{"data":{"streams":{"edges":[{"node":{"id":"1","title":"t","viewersCount":3,"broadcaster":{"login":"a","displayName":"A"}}}]}}}"#;
 
     #[test]
@@ -802,38 +917,101 @@ mod tests {
             (_, "newone") => (200, TOP.into()),
             _ => (400, r#"{"error":"Bad Request"}"#.into()),
         });
-        let t = Twitch::at(&format!("{base}/gql"), &format!("{base}/"));
-        assert_eq!(t.top_streams(1).unwrap()[0].login, "a");
-        assert_eq!(t.top_streams(1).unwrap()[0].login, "a");
+        let t = at(&base);
+        assert_eq!(top(&t).unwrap()[0].login, "a");
+        assert_eq!(top(&t).unwrap()[0].login, "a");
         assert_eq!(*asked.lock().unwrap(), [format!("/gql {CLIENT_ID}"), "/ ".into(), "/gql newone".into(), "/gql newone".into()], "the page read once");
     }
 
     #[test]
     fn what_fails_for_a_moment_is_asked_again_once() {
         let (base, asked) = serve(|_, _, _| (503, String::new()));
-        let t = Twitch::at(&format!("{base}/gql"), &format!("{base}/"));
-        assert_eq!(t.top_streams(1).map(|_| ()), Err(Error::Status(503)));
+        let t = at(&base);
+        assert_eq!(top(&t).map(|_| ()), Err(Error::Http(matte_http::Error::Status(503))));
         assert_eq!(asked.lock().unwrap().len(), 2);
         let n = Arc::new(Mutex::new(0));
         let (base, _) = serve(move |_, _, _| {
             let mut n = n.lock().unwrap();
             *n += 1;
-            if *n == 1 { (502, String::new()) } else { (200, TOP.into()) }
+            if *n == 1 {
+                (502, String::new())
+            } else {
+                (200, TOP.into())
+            }
         });
-        let t = Twitch::at(&format!("{base}/gql"), &format!("{base}/"));
-        assert_eq!(t.top_streams(1).unwrap().len(), 1);
+        let t = at(&base);
+        assert_eq!(top(&t).unwrap().len(), 1);
     }
 
     #[test]
     fn a_playback_token_refused_for_one_player_is_asked_for_the_next() {
-        let (base, asked) = serve(|_, _, body| match body.contains(r#""playerType":"site""#) {
-            true => (200, r#"{"data":{"streamPlaybackAccessToken":{"value":"v","signature":"s"}}}"#.into()),
+        let (base, asked) = serve(|path, _, body| match body.contains(r#""playerType":"site""#) {
+            _ if path.starts_with("/usher") => (200, MASTER.into()),
+            true => (200, TOKEN.into()),
             false => (200, r#"{"data":null,"errors":[{"message":"no"}]}"#.into()),
         });
-        let t = Twitch::at(&format!("{base}/gql"), &format!("{base}/"));
+        let t = at(&base);
         let url = t.live_url("a", Quality::Auto).unwrap();
         assert!(url.contains("token=v") && url.contains("sig=s"), "{url}");
-        assert_eq!(asked.lock().unwrap().len(), 2, "embed, then site");
+        assert_eq!(asked.lock().unwrap().iter().filter(|a| a.starts_with("/gql")).count(), 2, "embed, then site");
+        assert_eq!(t.live_url("a", Quality::P720).unwrap(), "https://x/720p60.m3u8");
+    }
+
+    const TOKEN: &str = r#"{"data":{"streamPlaybackAccessToken":{"value":"v","signature":"s"}}}"#;
+
+    #[test]
+    fn a_live_that_ended_says_so_and_a_playlist_that_fails_is_left_to_the_player() {
+        let (base, _) = serve(|path, _, _| if path.starts_with("/usher") { (404, String::new()) } else { (200, TOKEN.into()) });
+        assert_eq!(at(&base).live_url("a", Quality::Auto), Err(Error::Unplayable("ce live est terminé".into())));
+        let (base, _) = serve(|path, _, _| if path.starts_with("/usher") { (403, String::new()) } else { (200, TOKEN.into()) });
+        assert!(at(&base).live_url("a", Quality::P720).unwrap().contains("/usher/api/channel/hls/a.m3u8?"));
+    }
+
+    #[test]
+    fn an_answer_without_its_list_is_an_error_not_an_empty_page() {
+        let (base, _) = serve(|_, _, _| (200, r#"{"data":{"streams":null,"users":null},"errors":[{"message":"service timeout"}]}"#.into()));
+        let t = at(&base);
+        assert!(matches!(top(&t), Err(Error::Answer(_))));
+        assert!(matches!(t.channels(&["a".into()]), Err(Error::Answer(_))));
+    }
+
+    #[test]
+    fn the_popular_lives_come_with_their_categories() {
+        let node = r#"{"node":{"title":"t","viewersCount":3,"broadcaster":{"login":"a"}}}"#;
+        let answer = format!(
+            r#"{{"data":{{"streams":{{"edges":[{node}]}},"games":{{"edges":[{{"node":{{"name":"g","displayName":"G","streams":{{"edges":[{node},{node}]}}}}}},{{"node":{{"name":"h","streams":null}}}}]}}}}}}"#
+        );
+        let (base, asked) = serve(move |_, _, _| (200, answer.clone()));
+        let Popular { top, categories } = at(&base).popular(1, 2, 2).unwrap();
+        assert_eq!(top.len(), 1);
+        assert_eq!(categories.iter().map(|(n, s)| (n.as_str(), s.len())).collect::<Vec<_>>(), [("G", 2), ("h", 0)]);
+        assert_eq!(asked.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_video_of_a_live_still_going_has_its_picture() {
+        let (base, _) = serve(|_, _, _| {
+            let user = r#"{"login":"a","stream":{"previewImageURL":"https://x/live.jpg"},"videos":{"edges":[
+                {"node":{"id":"2","previewThumbnailURL":"https://x/_404/404_processing_640x360.png"}},
+                {"node":{"id":"1","previewThumbnailURL":"https://x/1.jpg"}}]}}"#;
+            (200, format!(r#"{{"data":{{"user":{user}}}}}"#))
+        });
+        let page = at(&base).channel_page("a").unwrap().unwrap();
+        assert_eq!(page.videos.iter().map(|v| v.thumbnail.as_str()).collect::<Vec<_>>(), ["https://x/live.jpg", "https://x/1.jpg"]);
+    }
+
+    #[test]
+    fn emojis_leave_no_hole_in_a_title() {
+        assert_eq!(plain("\u{1F534} EN LIVE \u{2705}\u{FE0F} jour 13 \u{1F1EB}\u{1F1F7}!drops"), "EN LIVE jour 13 !drops");
+        assert_eq!(plain("  Speedrun d'\u{E9}t\u{E9}  "), "Speedrun d'\u{E9}t\u{E9}");
+        assert_eq!(plain("\u{914D}\u{4FE1}\u{4E2D}\u{3000}\u{FF01}"), "\u{914D}\u{4FE1}\u{4E2D}\u{3000}\u{FF01}");
+    }
+
+    #[test]
+    fn errors_are_told_in_french_without_what_the_network_layer_says() {
+        let e: Error = matte_http::Error::Network("Dns Failed: resolve dns name".into()).into();
+        assert_eq!(e.to_string(), "Twitch ne répond pas : vérifie la connexion de la box");
+        assert!(!Error::Answer("service error".into()).to_string().contains("service error"));
     }
 }
 
@@ -845,18 +1023,26 @@ mod live_tests {
     #[ignore = "reaches twitch.tv"]
     fn every_query_answers() {
         let t = Twitch::default();
-        let top = t.top_streams(5).expect("top streams");
+        // The sizes the pages ask for: Twitch refuses past a limit.
+        let Popular { top, categories } = t.popular(24, 6, 16).expect("popular lives");
         eprintln!("top: {:?}", top.iter().map(|s| (&s.login, s.viewers, &s.game)).collect::<Vec<_>>());
-        assert!(!top.is_empty());
-        let games = t.top_games(5).expect("top games");
+        eprintln!("categories: {:?}", categories.iter().map(|(n, s)| (n, s.len())).collect::<Vec<_>>());
+        assert!(top.len() > 10 && categories.len() == 6 && categories.iter().all(|(_, s)| !s.is_empty()));
+        let games = t.top_games(60).expect("top games");
         eprintln!("games: {:?}", games.iter().map(|g| (&g.name, g.viewers, &g.box_art)).collect::<Vec<_>>());
-        assert!(!games.is_empty());
-        let gs = t.game_streams(&games[0].name, 5).expect("game streams");
+        assert!(games.len() > 50);
+        let gs = t.game_streams(&games[0].name, 48).expect("game streams");
+        assert!(gs.len() > 16);
         eprintln!("in {}: {}", games[0].name, gs.len());
         let ch = t.channels(&[top[0].login.clone(), "zerator".into()]).expect("channels");
         eprintln!("channels: {:?}", ch.iter().map(|c| (&c.login, c.followers, c.live.is_some())).collect::<Vec<_>>());
         let found = t.search("zerator").expect("search");
         eprintln!("search: {:?}", found.iter().take(5).map(|c| &c.login).collect::<Vec<_>>());
+        let by_address = t.search("https://www.twitch.tv/zerator").expect("search by address");
+        assert!(by_address.len() > 1 && by_address.iter().any(|c| c.login == "zerator"));
+        if let Some(off) = found.iter().find(|c| c.live.is_none()) {
+            assert_eq!(t.live_url(&off.login, Quality::Auto), Err(Error::Unplayable("ce live est terminé".into())), "{}", off.login);
+        }
         let page = t.channel_page(&top[0].login).expect("channel page").expect("a channel");
         eprintln!("videos: {:?}", page.videos.iter().take(3).map(|v| (&v.id, v.seconds, &v.published)).collect::<Vec<_>>());
         let live = t.live_url(&top[0].login, Quality::Auto).expect("live url");
