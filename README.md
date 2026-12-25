@@ -10,6 +10,12 @@
 > Les captures viennent d'un rendu sans box, avec des chaînes inventées. Voir aussi les
 > [limites connues](#limites-connues).
 
+## L'installer
+
+Sur la box : **App Store > la roue en haut à droite > Add a repository**, taper
+`plinv/matte-twitch-` (avec le tiret à la fin) et valider. Twitch apparaît alors dans l'App Store :
+l'ouvrir, puis **Install**.
+
 ## Ce qu'elle fait
 
 | | |
@@ -184,7 +190,6 @@ est sautée, puis le live s'affiche à 30 images/s.
 
 - Une vraie box (TV, télécommande, décodage matériel autre que celui de la VM).
 - Une longue séance de plusieurs heures sur le même live.
-- Le paquet publié et installé depuis l'App Store (voir [La publier](#la-publier)).
 - Une box aarch64 : le paquet se construit, il n'a jamais tourné.
 
 ## L'appli dans Matte
@@ -240,8 +245,6 @@ La clé de signature a été créée une fois avec [cosign](https://github.com/s
 `cosign.key` et son mot de passe sont dans les secrets `COSIGN_PRIVATE_KEY` et `COSIGN_PASSWORD`
 du dépôt, et ne vont jamais dans git. Pour en changer : ajouter la nouvelle à `keys`, remplacer les
 secrets, puis marquer l'ancienne `revoked = true` si elle a fuité.
-
-Sur la box : **App Store > Dépôts > Ajouter**, et taper `PLinV/Matte-twitch-`.
 
 ## Licence
 

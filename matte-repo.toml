@@ -1,5 +1,5 @@
 # This repository as a Matte app repository (Matte's docs/apps/repository.md):
-# in the App Store, Repositories > Add, type PLinV/Matte-twitch-.
+# in the App Store's settings, Add a repository, type plinv/matte-twitch-.
 #
 # Format 2 (Matte decisions 0035 and 0036): Twitch is a sandboxed app, an
 # OCI artifact on ghcr.io (the App Store installs its `latest` tag), signed
