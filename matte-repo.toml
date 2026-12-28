@@ -3,7 +3,7 @@
 #
 # Format 2 (Matte decisions 0035 and 0036): Twitch is a sandboxed app, an
 # OCI artifact on ghcr.io (the App Store installs its `latest` tag), signed
-# with cosign (README.md, "La publier").
+# with cosign (README.md, "Publishing it").
 
 format = 2
 name = "Twitch pour Matte"
