@@ -56,6 +56,9 @@ défilent en dessous.
 
 Un live dit depuis combien de temps il dure.
 
+L'appli est en français quand la box l'est, en anglais sinon, et suit un changement de langue sans
+être relancée. Les titres et les descriptions des chaînes restent comme elles les ont écrits.
+
 Une page laissée à l'écran se met à jour toutes les deux minutes, et au retour du lecteur ; la
 sélection reste sur la même carte. Si Twitch ne répond pas, la page garde ce qu'elle montrait,
 ou propose de réessayer. Pendant qu'un live ou une vidéo se lance, Retour annule.
@@ -206,13 +209,17 @@ Jellyfin).
 ```sh
 cargo test
 cargo test -- --ignored --nocapture   # contre le vrai Twitch : chaque requête, les jetons, les qualités
-cargo run -- --headless --page home --shot shots/home.png   # captures, sans box
+MATTE_LANGUAGE=fr cargo run -- --headless --page home --shot shots/home.png   # captures, sans box
 ```
 
 `--page` peut valoir `home`, `home-empty`, `home-failed`, `live`, `games`, `game`, `search`,
 `search-empty`, `channel`, `channel-offline`, `channel-long` (un titre et une description très
 longs), `channel-missing`, `resume`, `failed` ou `starting` ; `--keys down,right` appuie d'abord sur ces
-touches.
+touches. Sans `MATTE_LANGUAGE=fr`, les captures sont en anglais : celles de `docs/screenshots/en`
+servent à l'App Store.
+
+Chaque texte est écrit dans les deux langues là où il sert, `tr("Search", "Rechercher")` en Rust
+(`src/lang.rs`) et `Lang.tr(...)` dans `ui/main.slint` : il n'y a pas de fichier de traduction à part.
 
 Pour la box, liée statiquement (voir `docs/apps/oci-publishing.md` dans Matte) :
 

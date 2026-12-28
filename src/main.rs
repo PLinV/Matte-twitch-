@@ -15,12 +15,14 @@ mod files;
 mod follows;
 mod fonts;
 mod headless;
+mod lang;
 mod pictures;
 mod platform;
 mod previews;
 mod twitch;
 
 use follows::Follows;
+use lang::tr;
 use matte_sdk::{Event, Intent};
 use pictures::Pictures;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
@@ -191,7 +193,8 @@ impl Page {
             Content::Channel(p) => {
                 let videos = p.videos.iter().cloned().map(|v| Target::Item(Item::Video(v))).collect();
                 let clips = p.clips.iter().cloned().map(|c| Target::Item(Item::Clip(c))).collect();
-                let rows: [(String, Vec<Target>); 2] = [("Vidéos récentes".into(), videos), ("Clips du mois".into(), clips)];
+                let rows: [(String, Vec<Target>); 2] =
+                    [(tr("Recent videos", "Vidéos récentes").into(), videos), (tr("This month's clips", "Clips du mois").into(), clips)];
                 rows.into_iter().filter(|(_, t)| !t.is_empty()).collect()
             }
             _ => Vec::new(),
@@ -335,6 +338,7 @@ fn main() {
             }
         },
     };
+    lang::set(&box_language(sdk));
     fonts::load();
     let ui = TwitchWindow::new().expect("window");
     ui.set_reduce_motion(false);
@@ -368,6 +372,13 @@ fn main() {
     }
 }
 
+/// The system's answer, else what it (or who runs the app headless)
+/// started the app with. Once asked, `Event::Language` says when it changes.
+fn box_language(sdk: Option<&matte_sdk::App>) -> String {
+    let asked = sdk.and_then(|s| s.language().map_err(|e| log::warn!("twitch: the box's language: {e}")).ok());
+    asked.or_else(|| std::env::var("MATTE_LANGUAGE").ok()).unwrap_or_default()
+}
+
 /// What a page asks for, besides its place.
 struct Ask {
     follows: Vec<String>,
@@ -388,22 +399,25 @@ fn fetch(twitch: &Twitch, place: Place, ask: &Ask) -> Result<Content, twitch::Er
         }
         Place::Live => {
             let Popular { top, categories } = twitch.popular(ask.language, 24, 6, ROW)?;
-            let mut rows = vec![Row { title: "Le top en ce moment".into(), items: lives(top) }];
+            let mut rows = vec![Row { title: tr("Top streams right now", "Le top en ce moment").into(), items: lives(top) }];
             rows.extend(categories.into_iter().map(|(title, s)| Row { title, items: lives(s) }));
             Content::Rows(rows)
         }
         Place::Games => {
-            const TITLES: [&str; 5] = ["Les plus regardées", "Populaires aussi", "À découvrir", "Encore plus", "Et toutes les autres"];
-            let games = twitch.top_games(12 * TITLES.len())?;
-            let rows = games.chunks(12).zip(TITLES).map(|(g, title)| Row { title: title.into(), items: g.iter().cloned().map(Item::Game).collect() }).collect();
+            let titles = tr(
+                ["Most watched", "Also popular", "Worth a look", "Even more", "And all the others"],
+                ["Les plus regardées", "Populaires aussi", "À découvrir", "Encore plus", "Et toutes les autres"],
+            );
+            let games = twitch.top_games(12 * titles.len())?;
+            let rows = games.chunks(12).zip(titles).map(|(g, title)| Row { title: title.into(), items: g.iter().cloned().map(Item::Game).collect() }).collect();
             Content::Rows(rows)
         }
         Place::Game { name, .. } => {
             let mut s = twitch.game_streams(&name, ask.language, 48)?;
             let rest = s.split_off(s.len().min(ROW));
-            let mut rows = vec![Row { title: "Les plus regardés".into(), items: lives(s) }];
+            let mut rows = vec![Row { title: tr("Most watched", "Les plus regardés").into(), items: lives(s) }];
             if !rest.is_empty() {
-                rows.push(Row { title: "À découvrir".into(), items: lives(rest) });
+                rows.push(Row { title: tr("Worth a look", "À découvrir").into(), items: lives(rest) });
             }
             rows.retain(|r| !r.items.is_empty());
             Content::Rows(rows)
@@ -412,7 +426,7 @@ fn fetch(twitch: &Twitch, place: Place, ask: &Ask) -> Result<Content, twitch::Er
         Place::Resume => {
             let ids = last_begun(&ask.positions, RESUMED);
             let begun = twitch.videos(&ids)?.into_iter().filter(|v| resume_at(&ask.positions, &v.id, v.seconds).is_some());
-            Content::Rows(vec![Row { title: "Reprendre la lecture".into(), items: begun.map(Item::Video).collect() }])
+            Content::Rows(vec![Row { title: tr("Continue watching", "Reprendre la lecture").into(), items: begun.map(Item::Video).collect() }])
         }
         Place::Channel { login } => match twitch.channel_page(&login)? {
             Some(p) => Content::Channel(p),
@@ -427,9 +441,9 @@ fn found_rows(found: Found, query: &str) -> Vec<Row> {
     let (live, off): (Vec<Channel>, Vec<Channel>) = found.channels.into_iter().partition(|c| c.live.is_some());
     let exact = found.games.iter().any(|g| g.display.to_lowercase() == query.trim().to_lowercase());
     let mut rows = vec![
-        Row { title: "En direct".into(), items: live.into_iter().map(Item::Channel).collect() },
-        Row { title: "Chaînes".into(), items: off.into_iter().map(Item::Channel).collect() },
-        Row { title: "Catégories".into(), items: found.games.into_iter().map(Item::Game).collect() },
+        Row { title: tr("Live now", "En direct").into(), items: live.into_iter().map(Item::Channel).collect() },
+        Row { title: tr("Channels", "Chaînes").into(), items: off.into_iter().map(Item::Channel).collect() },
+        Row { title: tr("Categories", "Catégories").into(), items: found.games.into_iter().map(Item::Game).collect() },
     ];
     if exact {
         rows.rotate_right(1);
@@ -479,11 +493,16 @@ impl Hero {
                 Hero { avatar: c.avatar.clone(), meta: join(&[live.meta.clone(), followers(c.followers)]), text: c.description.clone(), ..live }
             }
             None => Hero {
-                kicker: join(&["Hors ligne".into(), next.as_ref().map(|(when, _)| format!("prochain live {when}")).unwrap_or_default()]),
+                kicker: join(&[
+                    tr("Offline", "Hors ligne").into(),
+                    next.as_ref().map(|(when, _)| tr(format!("next stream {when}"), format!("prochain live {when}"))).unwrap_or_default(),
+                ]),
                 title: c.name.clone(),
                 meta: join(&[
                     followers(c.followers),
-                    next.filter(|(_, title)| !title.is_empty()).map(|(_, title)| format!("Au programme : {title}")).unwrap_or_default(),
+                    next.filter(|(_, title)| !title.is_empty())
+                        .map(|(_, title)| tr(format!("Coming up: {title}"), format!("Au programme : {title}")))
+                        .unwrap_or_default(),
                 ]),
                 text: c.description.clone(),
                 backdrop: latest.map(|v| twitch::large(&v.thumbnail)).unwrap_or_default(),
@@ -494,12 +513,12 @@ impl Hero {
 
     fn video(v: &Video, left_at: Option<i64>) -> Hero {
         Hero {
-            kicker: join(&["Vidéo".into(), date(&v.published)]),
+            kicker: join(&[tr("Video", "Vidéo").into(), date(&v.published)]),
             title: v.title.clone(),
             avatar: v.avatar.clone(),
             name: v.channel.clone(),
             meta: join(&[v.game.clone(), length(v.seconds), views(v.views)]),
-            text: left_at.map(|ms| format!("Reprend à {}", clock(ms))).unwrap_or_default(),
+            text: left_at.map(clock).map(|at| tr(format!("Resumes at {at}"), format!("Reprend à {at}"))).unwrap_or_default(),
             backdrop: twitch::large(&v.thumbnail),
             ..Default::default()
         }
@@ -519,13 +538,13 @@ impl Hero {
 
     fn game(g: &Game) -> Hero {
         Hero {
-            kicker: "Catégorie".into(),
+            kicker: tr("Category", "Catégorie").into(),
             title: g.display.clone(),
             meta: match viewers(g.viewers) {
                 v if v.is_empty() => v,
-                v => format!("{v} en ce moment"),
+                v => tr(format!("{v} right now"), format!("{v} en ce moment")),
             },
-            text: "OK pour voir ses lives.".into(),
+            text: tr("Press OK to see its streams.", "OK pour voir ses lives.").into(),
             poster: twitch::large(&g.box_art),
             ..Default::default()
         }
@@ -540,13 +559,14 @@ impl App {
         ui.set_buttons(ModelRc::from(m_buttons.clone()));
         ui.set_cards(ModelRc::from(m_cards.clone()));
         ui.set_shelves(ModelRc::from(m_shelves.clone()));
+        ui.global::<Lang>().set_french(lang::french());
         App {
             sdk,
             ui: ui.as_weak(),
             twitch: Twitch::default(),
             follows: dir.as_deref().map(Follows::load).unwrap_or_default(),
             quality: dir.as_deref().and_then(|d| Quality::from_label(&load(d, QUALITY_FILE))).unwrap_or_default(),
-            language: dir.as_deref().and_then(|d| Language::from_label(&load(d, LANGUAGE_FILE))).unwrap_or_default(),
+            language: dir.as_deref().and_then(|d| Language::from_kept(&load(d, LANGUAGE_FILE))).unwrap_or_default(),
             starting: None,
             positions: dir.as_deref().map(load_positions).unwrap_or_default(),
             playing: None,
@@ -573,12 +593,42 @@ impl App {
                 self.visible = visible;
                 self.refresh(REFRESH_BACK);
             }
+            Event::Language(tag) => self.speak(&tag),
             // Keys and what is typed come on another connection than
             // `Open`: maybe before it.
             _ if self.stack.is_empty() => {}
             Event::Action(name) => self.action(&name),
             Event::Text(Some(text)) => self.search(text),
             _ => {}
+        }
+    }
+
+    /// The box's language is now `tag`.
+    fn speak(&mut self, tag: &str) {
+        if !lang::set(tag) {
+            return;
+        }
+        if let Some(ui) = self.ui.upgrade() {
+            ui.global::<Lang>().set_french(lang::french());
+        }
+        if self.stack.is_empty() {
+            return;
+        }
+        // Their titles and why they failed were written with the answer.
+        self.forget(|p| matches!(p.content, Content::Rows(_) | Content::Failed(_)));
+        self.publish_begun();
+        self.show();
+    }
+
+    /// Empty the pages that are `stale`: each asks Twitch again, now or
+    /// when Back comes to it.
+    fn forget(&mut self, stale: impl Fn(&Page) -> bool) {
+        for page in self.stack.iter_mut().filter(|p| stale(p)) {
+            (page.content, page.asked, page.row) = (Content::Loading, 0, 0);
+            page.cols.clear();
+        }
+        if self.top().content == Content::Loading {
+            self.load();
         }
     }
 
@@ -771,37 +821,44 @@ impl App {
             let one = |label: &str, chosen: bool| b(label, if chosen { &check } else { &none }, false);
             return match choice {
                 Choice::Quality => Quality::ALL.into_iter().map(|q| (one(q.label(), q == self.quality), Target::Quality(q))).collect(),
-                Choice::Language => Language::ALL.into_iter().map(|l| (one(l.label, l == self.language), Target::Language(l))).collect(),
+                Choice::Language => Language::ALL.into_iter().map(|l| (one(l.label(), l == self.language), Target::Language(l))).collect(),
             };
         }
         let mut out = Vec::new();
         if matches!(page.content, Content::Failed(_)) {
-            out.push((b("Réessayer", &restart, true), Target::Retry));
+            out.push((b(tr("Try again", "Réessayer"), &restart, true), Target::Retry));
         }
         match (&page.place, &page.content) {
             (Place::Home, _) => {
                 if self.positions.iter().any(|(_, ms)| *ms > RESUME_MARGIN_MS) {
-                    out.push((b("Reprendre", &play, false), Target::Open(Place::Resume)));
+                    out.push((b(tr("Resume", "Reprendre"), &play, false), Target::Open(Place::Resume)));
                 }
                 out.extend([
-                    (b("Lives populaires", &tv, false), Target::Open(Place::Live)),
-                    (b("Catégories", &grid, false), Target::Open(Place::Games)),
-                    (b("Rechercher", &search, false), Target::Add),
+                    (b(tr("Popular streams", "Lives populaires"), &tv, false), Target::Open(Place::Live)),
+                    (b(tr("Categories", "Catégories"), &grid, false), Target::Open(Place::Games)),
+                    (b(tr("Search", "Rechercher"), &search, false), Target::Add),
                 ]);
             }
             (Place::Live | Place::Game { .. }, Content::Rows(_)) => {
-                out.push((b(&format!("Langue : {}", self.language.label), &subtitles, false), Target::Choices(Choice::Language)));
+                let l = self.language.label();
+                let label = tr(format!("Language: {l}"), format!("Langue : {l}"));
+                out.push((b(&label, &subtitles, false), Target::Choices(Choice::Language)));
             }
             (Place::Channel { login }, Content::Missing) if self.follows.contains(login) => {
-                out.push((b("Ne plus suivre", &check, false), Target::Follow(login.clone())));
+                out.push((b(tr("Unfollow", "Ne plus suivre"), &check, false), Target::Follow(login.clone())));
             }
             (Place::Channel { login }, Content::Channel(p)) => {
                 if let Some(s) = &p.channel.live {
-                    out.push((b("Regarder le live", &play, true), Target::Watch(s.clone())));
+                    out.push((b(tr("Watch live", "Regarder le live"), &play, true), Target::Watch(s.clone())));
                 }
                 let followed = self.follows.contains(login);
-                out.push((if followed { b("Suivie", &check, false) } else { b("Suivre", &star, false) }, Target::Follow(login.clone())));
-                out.push((b(&format!("Qualité : {}", self.quality.label()), &monitor, false), Target::Choices(Choice::Quality)));
+                out.push((
+                    if followed { b(tr("Following", "Suivie"), &check, false) } else { b(tr("Follow", "Suivre"), &star, false) },
+                    Target::Follow(login.clone()),
+                ));
+                let q = self.quality.label();
+                let label = tr(format!("Quality: {q}"), format!("Qualité : {q}"));
+                out.push((b(&label, &monitor, false), Target::Choices(Choice::Quality)));
             }
             _ => {}
         }
@@ -982,7 +1039,10 @@ impl App {
             Target::Watch(s) => self.watch(s),
             Target::Follow(login) => {
                 let now = self.follows.toggle(&login);
-                self.toast(if now { "Chaîne suivie : elle est sur l'accueil" } else { "Tu ne suis plus cette chaîne" });
+                self.toast(match now {
+                    true => tr("Following: it is on the home page", "Chaîne suivie : elle est sur l'accueil"),
+                    false => tr("You no longer follow this channel", "Tu ne suis plus cette chaîne"),
+                });
                 self.show();
             }
             Target::Choices(choice) => {
@@ -1003,12 +1063,8 @@ impl App {
             Target::Language(language) => {
                 self.close_choice();
                 if std::mem::replace(&mut self.language, language) != language {
-                    self.keep(LANGUAGE_FILE, language.label);
-                    for page in self.stack.iter_mut().filter(|p| matches!(p.place, Place::Live | Place::Game { .. })) {
-                        (page.content, page.asked, page.row) = (Content::Loading, 0, 0);
-                        page.cols.clear();
-                    }
-                    self.load();
+                    self.keep(LANGUAGE_FILE, language.kept());
+                    self.forget(|p| matches!(p.place, Place::Live | Place::Game { .. }));
                 }
                 self.show();
             }
@@ -1035,13 +1091,13 @@ impl App {
     fn keyboard(&self) {
         let Some(sdk) = self.sdk else { return };
         let r = sdk.request_text_with(&matte_sdk::RequestText {
-            title: "Rechercher sur Twitch".into(),
+            title: tr("Search Twitch", "Rechercher sur Twitch").into(),
             max_length: 64,
             secret: false,
-            subtitle: Some("Le nom d'une chaîne ou d'une catégorie".into()),
+            subtitle: Some(tr("The name of a channel or a category", "Le nom d'une chaîne ou d'une catégorie").into()),
             initial: (!self.query.is_empty()).then(|| self.query.clone()),
             min_length: Some(1),
-            done_label: Some("Rechercher".into()),
+            done_label: Some(tr("Search", "Rechercher").into()),
             layout: None,
         });
         if let Err(e) = r {
@@ -1090,7 +1146,7 @@ impl App {
 
     /// Play a live channel with the system player.
     fn watch(&mut self, s: Stream) {
-        let Some(id) = self.start(format!("Lancement du live de {}...", s.name)) else { return };
+        let Some(id) = self.start(tr(format!("Starting {}'s stream...", s.name), format!("Lancement du live de {}...", s.name))) else { return };
         let (twitch, quality) = (self.twitch.clone(), self.quality);
         std::thread::spawn(move || {
             let url = twitch.live_url(&s.login, quality);
@@ -1108,28 +1164,28 @@ impl App {
                     }),
                     ..Default::default()
                 }),
-                Err(e) => a.toast_error(format!("Impossible de lancer le live de {} : {e}", s.name)),
+                Err(e) => a.toast_error(tr(format!("Couldn't play {}'s stream: {e}", s.name), format!("Impossible de lancer le live de {} : {e}", s.name))),
             });
         });
     }
 
     /// Play video `id`, from a link.
     fn watch_id(&mut self, id: String) {
-        let Some(asked) = self.start("Lancement de la vidéo...".into()) else { return };
+        let Some(asked) = self.start(tr("Starting the video...", "Lancement de la vidéo...").into()) else { return };
         let twitch = self.twitch.clone();
         std::thread::spawn(move || {
             let video = twitch.videos(&[id]).map(|v| v.into_iter().next());
             later(move |a| match video {
                 _ if !a.started(asked) => {}
                 Ok(Some(v)) => a.watch_video(v),
-                Ok(None) => a.toast_error("Cette vidéo n'est plus sur Twitch.".into()),
-                Err(e) => a.toast_error(format!("Impossible de lancer la vidéo : {e}")),
+                Ok(None) => a.toast_error(tr("This video is no longer on Twitch.", "Cette vidéo n'est plus sur Twitch.").into()),
+                Err(e) => a.toast_error(tr(format!("Couldn't play the video: {e}"), format!("Impossible de lancer la vidéo : {e}"))),
             });
         });
     }
 
     fn watch_clip(&mut self, c: Clip) {
-        let Some(id) = self.start("Lancement du clip...".into()) else { return };
+        let Some(id) = self.start(tr("Starting the clip...", "Lancement du clip...").into()) else { return };
         let (twitch, quality) = (self.twitch.clone(), self.quality);
         std::thread::spawn(move || {
             let url = twitch.clip_url(&c.slug, quality);
@@ -1141,13 +1197,13 @@ impl App {
                     subtitle: Some(join(&[c.channel, "Clip".into(), date(&c.created)])),
                     ..Default::default()
                 }),
-                Err(e) => a.toast_error(format!("Impossible de lancer le clip : {e}")),
+                Err(e) => a.toast_error(tr(format!("Couldn't play the clip: {e}"), format!("Impossible de lancer le clip : {e}"))),
             });
         });
     }
 
     fn watch_video(&mut self, v: Video) {
-        let Some(id) = self.start("Lancement de la vidéo...".into()) else { return };
+        let Some(id) = self.start(tr("Starting the video...", "Lancement de la vidéo...").into()) else { return };
         let (twitch, quality) = (self.twitch.clone(), self.quality);
         let start_ms = resume_at(&self.positions, &v.id, v.seconds);
         let cache = self.sdk.map(|_| PathBuf::from(CACHE));
@@ -1158,8 +1214,8 @@ impl App {
             later(move |a| match url {
                 _ if !a.started(id) => {}
                 Ok(url) => {
-                    if let Some(ms) = start_ms {
-                        a.toast(&format!("Reprise à {}", clock(ms)));
+                    if let Some(at) = start_ms.map(clock) {
+                        a.toast(&tr(format!("Resuming at {at}"), format!("Reprise à {at}")));
                     }
                     let playing = Some((v.id.clone(), url.clone()));
                     a.play(matte_sdk::player::Play {
@@ -1178,7 +1234,7 @@ impl App {
                     });
                     a.playing = playing;
                 }
-                Err(e) => a.toast_error(format!("Impossible de lancer la vidéo : {e}")),
+                Err(e) => a.toast_error(tr(format!("Couldn't play the video: {e}"), format!("Impossible de lancer la vidéo : {e}"))),
             });
         });
     }
@@ -1188,7 +1244,7 @@ impl App {
         let Some(sdk) = self.sdk else { return };
         if let Err(e) = sdk.play(&request) {
             log::warn!("twitch: play: {e}");
-            self.toast_error("Le lecteur n'a pas pu s'ouvrir.".into());
+            self.toast_error(tr("The player couldn't open.", "Le lecteur n'a pas pu s'ouvrir.").into());
         }
     }
 
@@ -1265,7 +1321,7 @@ impl App {
                     false => sdk.publish(&matte_sdk::content::Publish {
                         id: HOME_ROW.into(),
                         kind: matte_sdk::content::Kind::ContinueWatching,
-                        title: Some("Reprendre".into()),
+                        title: Some(tr("Resume", "Reprendre").into()),
                         items,
                     }),
                 };
@@ -1331,13 +1387,13 @@ impl App {
         let page = self.top();
         let at = match (&page.place, &page.content) {
             (Place::Home, _) => String::new(),
-            (Place::Live, _) => "Lives populaires".into(),
-            (Place::Games, _) => "Catégories".into(),
-            (Place::Search, _) => "Rechercher".into(),
-            (Place::Resume, _) => "Reprendre".into(),
-            (Place::Game { display, .. }, _) => format!("Catégories - {display}"),
-            (Place::Channel { .. }, Content::Channel(p)) => format!("Chaînes - {}", p.channel.name),
-            (Place::Channel { login }, _) => format!("Chaînes - {login}"),
+            (Place::Live, _) => tr("Popular streams", "Lives populaires").into(),
+            (Place::Games, _) => tr("Categories", "Catégories").into(),
+            (Place::Search, _) => tr("Search", "Rechercher").into(),
+            (Place::Resume, _) => tr("Resume", "Reprendre").into(),
+            (Place::Game { display, .. }, _) => format!("{} - {display}", tr("Categories", "Catégories")),
+            (Place::Channel { .. }, Content::Channel(p)) => format!("{} - {}", tr("Channels", "Chaînes"), p.channel.name),
+            (Place::Channel { login }, _) => format!("{} - {login}", tr("Channels", "Chaînes")),
         };
         format!("Twitch - {at}")
     }
@@ -1367,11 +1423,11 @@ impl App {
             return Hero::channel(&p.channel, Some(p));
         }
         let (title, kicker) = match &page.place {
-            Place::Live => ("Lives populaires", "Les chaînes les plus regardées en ce moment"),
-            Place::Games => ("Catégories", "Les jeux et catégories les plus regardés"),
+            Place::Live => tr(("Popular streams", "The most watched channels right now"), ("Lives populaires", "Les chaînes les plus regardées en ce moment")),
+            Place::Games => tr(("Categories", "The most watched games and categories"), ("Catégories", "Les jeux et catégories les plus regardés")),
             Place::Search => ("", ""),
-            Place::Resume => ("Reprendre", "Les vidéos que tu as commencées"),
-            Place::Game { display, .. } => (display.as_str(), "Les chaînes en direct dans cette catégorie"),
+            Place::Resume => tr(("Resume", "The videos you started"), ("Reprendre", "Les vidéos que tu as commencées")),
+            Place::Game { display, .. } => (display.as_str(), tr("The channels live in this category", "Les chaînes en direct dans cette catégorie")),
             Place::Channel { login } => (login.as_str(), ""),
             Place::Home => ("", ""),
         };
@@ -1426,11 +1482,13 @@ impl App {
             ui.set_heading("Twitch".into());
             ui.set_info(
                 match &page.content {
-                    Content::Home(c) if c.is_empty() => "Ajoute tes chaînes préférées pour les retrouver ici".into(),
+                    Content::Home(c) if c.is_empty() => {
+                        tr("Add your favourite channels to find them here", "Ajoute tes chaînes préférées pour les retrouver ici").into()
+                    }
                     Content::Home(c) => match c.iter().filter(|c| c.live.is_some()).count() {
-                        0 => "Aucune de tes chaînes n'est en direct".into(),
-                        1 => "1 de tes chaînes est en direct".into(),
-                        n => format!("{n} de tes chaînes sont en direct"),
+                        0 => tr("None of your channels is live", "Aucune de tes chaînes n'est en direct").into(),
+                        1 => tr("1 of your channels is live", "1 de tes chaînes est en direct").into(),
+                        n => tr(format!("{n} of your channels are live"), format!("{n} de tes chaînes sont en direct")),
                     },
                     _ => String::new(),
                 }
@@ -1440,19 +1498,36 @@ impl App {
         let (busy, message, error) = match &page.content {
             Content::Loading => (true, String::new(), false),
             Content::Failed(why) => (false, why.clone(), true),
-            Content::Missing => (false, "Cette chaîne n'est pas sur Twitch : elle a changé de nom, ou elle est fermée ou bannie.".into(), false),
+            Content::Missing => {
+                let why = tr(
+                    "This channel isn't on Twitch: it changed its name, or it is closed or banned.",
+                    "Cette chaîne n'est pas sur Twitch : elle a changé de nom, ou elle est fermée ou bannie.",
+                );
+                (false, why.into(), false)
+            }
             Content::Nothing => {
-                (false, "Écris le nom d'une chaîne ou d'une catégorie, ou une adresse twitch.tv : les chaînes en direct viennent en premier.".into(), false)
+                let how = tr(
+                    "Type the name of a channel or a category, or a twitch.tv address: the channels that are live come first.",
+                    "Écris le nom d'une chaîne ou d'une catégorie, ou une adresse twitch.tv : les chaînes en direct viennent en premier.",
+                );
+                (false, how.into(), false)
             }
             Content::Rows(r) if r.iter().all(|r| r.items.is_empty()) => match page.place {
-                Place::Search => (false, format!("Rien trouvé pour \"{}\".", page.query), false),
-                Place::Resume => (false, "Aucune vidéo commencée.".into(), false),
+                Place::Search => (false, tr(format!("Nothing found for \"{}\".", page.query), format!("Rien trouvé pour \"{}\".", page.query)), false),
+                Place::Resume => (false, tr("No video started.", "Aucune vidéo commencée.").into(), false),
                 _ if self.language != Language::default() => {
-                    (false, format!("Personne n'est en direct ici dans cette langue ({}) en ce moment.", self.language.label.to_lowercase()), false)
+                    let l = self.language.label();
+                    let nobody = tr(
+                        format!("Nobody is live here in this language ({l}) right now."),
+                        format!("Personne n'est en direct ici dans cette langue ({}) en ce moment.", l.to_lowercase()),
+                    );
+                    (false, nobody, false)
                 }
-                _ => (false, "Personne n'est en direct ici en ce moment.".into(), false),
+                _ => (false, tr("Nobody is live here right now.", "Personne n'est en direct ici en ce moment.").into(), false),
             },
-            Content::Channel(p) if p.videos.is_empty() && p.clips.is_empty() => (false, "Cette chaîne n'a pas de vidéos à revoir.".into(), false),
+            Content::Channel(p) if p.videos.is_empty() && p.clips.is_empty() => {
+                (false, tr("This channel has no videos to watch.", "Cette chaîne n'a pas de vidéos à revoir.").into(), false)
+            }
             _ => (false, String::new(), false),
         };
         ui.set_busy(busy);
@@ -1510,13 +1585,13 @@ impl App {
                 card.line1 = match &c.live {
                     Some(s) if !s.game.is_empty() => s.game.as_str().into(),
                     Some(s) => viewers(s.viewers).into(),
-                    None if c.missing => "Introuvable".into(),
-                    None => "Hors ligne".into(),
+                    None if c.missing => tr("Not found", "Introuvable").into(),
+                    None => tr("Offline", "Hors ligne").into(),
                 };
                 card.live = c.live.is_some();
             }
             Target::Add => {
-                card.title = "Ajouter une chaîne".into();
+                card.title = tr("Add a channel", "Ajouter une chaîne").into();
                 card.add = true;
             }
             Target::Item(Item::Live(s) | Item::Channel(Channel { live: Some(s), .. })) => {
@@ -1664,40 +1739,40 @@ fn update_model<T: Clone + PartialEq + 'static>(model: &VecModel<T>, rows: Vec<T
     }
 }
 
-/// A number the French way: 1 234, 12,3 k, 1,2 M.
+/// A number: 1,234, 12.3K, 1.2M; the French way, 1 234, 12,3 k, 1,2 M.
 pub fn short_number(n: u64) -> String {
-    fn one_decimal(x: f64) -> String {
+    let one_decimal = |x: f64| {
         let s = format!("{x:.1}");
-        s.trim_end_matches(".0").replace('.', ",")
-    }
+        s.trim_end_matches(".0").replace('.', tr(".", ","))
+    };
     match n {
         0..=9_999 => {
             let s = n.to_string();
             if s.len() > 3 {
-                format!("{}\u{202f}{}", &s[..s.len() - 3], &s[s.len() - 3..])
+                format!("{}{}{}", &s[..s.len() - 3], tr(",", "\u{202f}"), &s[s.len() - 3..])
             } else {
                 s
             }
         }
         // From 999 950 it would round to 1000 k.
-        10_000..=999_949 => format!("{}\u{202f}k", one_decimal(n as f64 / 1000.0)),
-        _ => format!("{}\u{202f}M", one_decimal(n as f64 / 1_000_000.0)),
+        10_000..=999_949 => format!("{}{}", one_decimal(n as f64 / 1000.0), tr("K", "\u{202f}k")),
+        _ => format!("{}{}", one_decimal(n as f64 / 1_000_000.0), tr("M", "\u{202f}M")),
     }
 }
 
 pub fn viewers(n: u64) -> String {
     match n {
         0 => String::new(),
-        1 => "1 spectateur".into(),
-        n => format!("{} spectateurs", short_number(n)),
+        1 => tr("1 viewer", "1 spectateur").into(),
+        n => format!("{} {}", short_number(n), tr("viewers", "spectateurs")),
     }
 }
 
 fn views(n: u64) -> String {
     match n {
         0 => String::new(),
-        1 => "1 vue".into(),
-        n => format!("{} vues", short_number(n)),
+        1 => tr("1 view", "1 vue").into(),
+        n => format!("{} {}", short_number(n), tr("views", "vues")),
     }
 }
 
@@ -1709,22 +1784,27 @@ fn followers(n: u64) -> String {
     }
 }
 
-/// A video's length: "2 h 05", "42 min".
+/// A video's length: "2h 05m" or "2 h 05", "42 min".
 pub fn length(seconds: u64) -> String {
     let (h, m) = (seconds / 3600, seconds % 3600 / 60);
     match (h, m) {
         (0, 0) => String::new(),
         (0, m) => format!("{m} min"),
-        (h, m) => format!("{h} h {m:02}"),
+        (h, m) => tr(format!("{h}h {m:02}m"), format!("{h} h {m:02}")),
     }
 }
 
-/// "2026-12-18T20:01:00Z" -> "18/12/2026".
+/// "2026-12-18T20:01:00Z" -> "18 Dec 2026", or "18/12/2026" in French.
+/// English writes the month: 12/18 or 18/12, it depends on the country.
 pub fn date(iso: &str) -> String {
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     let d = iso.get(..10).unwrap_or_default();
     let p: Vec<&str> = d.split('-').collect();
     match p.as_slice() {
-        [y, m, d] if y.len() == 4 => format!("{d}/{m}/{y}"),
+        [y, m, d] if y.len() == 4 => {
+            let month = m.parse::<usize>().ok().and_then(|m| MONTHS.get(m.checked_sub(1)?)).unwrap_or(m);
+            tr(format!("{} {month} {y}", d.trim_start_matches('0')), format!("{d}/{m}/{y}"))
+        }
         _ => String::new(),
     }
 }
@@ -1743,11 +1823,11 @@ fn seconds(iso: &str) -> Option<i64> {
     Some(days * 86_400 + part(11..13)? * 3600 + part(14..16)? * 60 + part(17..19)?)
 }
 
-/// How long a live has been on: "depuis 2 h 05".
+/// How long a live has been on: "live for 2h 05m".
 fn since(iso: &str, now: i64) -> String {
     match seconds(iso).map(|s| now - s) {
         // More is a box whose clock isn't set.
-        Some(s @ 60..=2_592_000) => format!("depuis {}", length(s as u64)),
+        Some(s @ 60..=2_592_000) => format!("{} {}", tr("live for", "depuis"), length(s as u64)),
         _ => String::new(),
     }
 }
@@ -1759,10 +1839,10 @@ fn within(iso: &str, now: i64) -> Option<String> {
     let days = (s + 43_200) / 86_400;
     match s {
         ..=0 | 31_536_000.. => None,
-        1..=3599 => Some(format!("dans {} min", s / 60 + 1)),
-        3600..=86_399 => Some(format!("dans {} h", (s + 1800) / 3600)),
-        _ if days == 1 => Some("dans 1 jour".into()),
-        _ => Some(format!("dans {days} jours")),
+        1..=3599 => Some(format!("{} {} min", tr("in", "dans"), s / 60 + 1)),
+        3600..=86_399 => Some(format!("{} {} h", tr("in", "dans"), (s + 1800) / 3600)),
+        _ if days == 1 => Some(tr("in 1 day", "dans 1 jour").into()),
+        _ => Some(tr(format!("in {days} days"), format!("dans {days} jours"))),
     }
 }
 
@@ -1801,7 +1881,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn numbers_read_the_french_way() {
+    fn numbers_read_as_the_language_writes_them() {
+        assert_eq!([950, 1234, 12_340, 40_000, 999_950].map(short_number), ["950", "1,234", "12.3K", "40K", "1M"]);
+        assert_eq!((viewers(1), viewers(1_260_000)), ("1 viewer".into(), "1.3M viewers".into()));
+        lang::set("fr");
         assert_eq!(short_number(950), "950");
         assert_eq!(short_number(1234), "1\u{202f}234");
         assert_eq!(short_number(12_340), "12,3\u{202f}k");
@@ -1814,6 +1897,9 @@ mod tests {
 
     #[test]
     fn lengths_and_dates() {
+        assert_eq!((length(42 * 60), length(2 * 3600 + 5 * 60)), ("42 min".into(), "2h 05m".into()));
+        assert_eq!(["2026-12-18T20:01:00Z", "2026-01-02T00:00:00Z", "2026-13-02", ""].map(date), ["18 Dec 2026", "2 Jan 2026", "2 13 2026", ""]);
+        lang::set("fr");
         assert_eq!(length(42 * 60), "42 min");
         assert_eq!(length(2 * 3600 + 5 * 60), "2 h 05");
         assert_eq!(date("2026-12-18T20:01:00Z"), "18/12/2026");
@@ -1830,7 +1916,7 @@ mod tests {
         let mut a = start();
         assert_eq!((a.quality, a.language), (Quality::Auto, Language::default()));
         a.go_home();
-        let french = Language::from_label("Français").unwrap();
+        let french = Language::from_kept("Français").unwrap();
         a.press(Target::Quality(Quality::P720));
         a.press(Target::Language(french));
         let a = start();
@@ -1878,9 +1964,10 @@ mod tests {
         assert!(c[4].missing);
     }
 
-    /// An app on its Home, which reaches nothing: the test answers for
-    /// Twitch.
+    /// An app in French on its Home, which reaches nothing: the test
+    /// answers for Twitch.
     fn app(followed: &[&str]) -> (TwitchWindow, App) {
+        lang::set("fr");
         headless::install();
         let ui = TwitchWindow::new().unwrap();
         let mut a = App::new(&ui, None, None);
@@ -2065,6 +2152,34 @@ mod tests {
     }
 
     #[test]
+    fn the_box_changes_its_language() {
+        let (ui, mut a) = app(&["a"]);
+        a.push(Place::Live);
+        answer(&mut a, Content::Rows(vec![lives("Le top en ce moment", &["x"])]));
+        a.push(Place::Channel { login: "a".into() });
+        answer(&mut a, Content::Channel(ChannelPage { channel: channel("a"), ..Default::default() }));
+        a.event(Event::Language("fr-FR".into()));
+        assert!(ui.global::<Lang>().get_french());
+        assert_eq!(labels(&a), ["Suivre", "Qualité : Auto"]);
+        a.event(Event::Language("en".into()));
+        assert!(!ui.global::<Lang>().get_french());
+        assert_eq!(labels(&a), ["Follow", "Quality: Auto"], "the page stays, in English");
+        a.action("back");
+        assert_eq!((&a.top().place, &a.top().content), (&Place::Live, &Content::Loading), "its titles were French");
+        a.action("back");
+        assert_eq!((labels(&a), focused_login(&a).as_deref()), (vec!["Popular streams".into(), "Categories".into(), "Search".into()], Some("a")));
+    }
+
+    #[test]
+    fn the_language_may_come_before_the_first_page() {
+        headless::install();
+        let ui = TwitchWindow::new().unwrap();
+        let mut a = App::new(&ui, None, None);
+        a.event(Event::Language("fr".into()));
+        assert!(ui.global::<Lang>().get_french() && a.stack.is_empty());
+    }
+
+    #[test]
     fn choosing_the_same_language_keeps_the_page() {
         let (_ui, mut a) = app(&["a"]);
         a.push(Place::Live);
@@ -2119,8 +2234,8 @@ mod tests {
     fn a_category_searched_by_its_name_comes_first() {
         let found = || Found { channels: vec![channel("minecraft")], games: vec![Game { display: "Minecraft".into(), ..Default::default() }] };
         let titles = |q: &str| found_rows(found(), q).into_iter().map(|r| r.title).collect::<Vec<_>>();
-        assert_eq!(titles(" minecraft"), ["Catégories", "Chaînes"]);
-        assert_eq!(titles("minec"), ["Chaînes", "Catégories"]);
+        assert_eq!(titles(" minecraft"), ["Categories", "Channels"]);
+        assert_eq!(titles("minec"), ["Channels", "Categories"]);
         assert!(found_rows(Found::default(), "x").is_empty());
     }
 
@@ -2131,6 +2246,10 @@ mod tests {
         assert_eq!(seconds("2026-12-25T16:05:06.139Z"), Some(1_798_214_706));
         assert_eq!((seconds(""), seconds("bientôt, un jour prochain")), (None, None));
         let now = seconds("2026-12-25T17:00:00Z").unwrap();
+        assert_eq!(since("2026-12-25T14:55:00Z", now), "live for 2h 05m");
+        assert_eq!(within("2026-12-25T21:40:00Z", now).as_deref(), Some("in 5 h"));
+        assert_eq!(within("2026-12-28T12:00:00Z", now).as_deref(), Some("in 3 days"));
+        lang::set("fr");
         assert_eq!(since("2026-12-25T14:55:00Z", now), "depuis 2 h 05");
         assert_eq!(since("2026-12-25T18:00:00Z", now) + &since("", now) + &since("2001-01-01T00:00:00Z", now), "");
         for (at, told) in [

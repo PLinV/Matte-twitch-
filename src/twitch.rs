@@ -14,6 +14,8 @@ use std::time::Duration;
 use matte_http::Client;
 use serde_json::{json, Value};
 
+use crate::lang::tr;
+
 /// The Client-ID of Twitch's own web player: the GraphQL API answers it
 /// without an account (as streamlink and other players do). Should Twitch
 /// change it, the one twitch.tv's page carries is read again.
@@ -58,14 +60,23 @@ impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         use matte_http::Error as Http;
         match self {
-            Error::Http(Http::Network(_)) => write!(f, "Twitch ne répond pas : vérifie la connexion de la box"),
-            Error::Http(Http::Certificate) => write!(f, "la connexion à Twitch n'est pas sûre : vérifie la date et l'heure de la box"),
-            Error::Http(Http::Status(429)) => write!(f, "Twitch demande d'attendre un peu"),
-            Error::Http(Http::Status(s @ 500..=599)) => write!(f, "Twitch a un problème en ce moment (erreur {s})"),
-            Error::Http(Http::Status(s)) => write!(f, "Twitch refuse la demande (erreur {s})"),
-            Error::Http(Http::TooLarge) => write!(f, "Twitch a envoyé une réponse trop grosse"),
-            Error::Answer(_) => write!(f, "Twitch a répondu autre chose que prévu"),
-            Error::Unplayable(why) => write!(f, "{why}"),
+            Error::Http(Http::Network(_)) => {
+                f.write_str(tr("Twitch isn't answering: check the box's connection", "Twitch ne répond pas : vérifie la connexion de la box"))
+            }
+            Error::Http(Http::Certificate) => f.write_str(tr(
+                "the connection to Twitch isn't safe: check the box's date and time",
+                "la connexion à Twitch n'est pas sûre : vérifie la date et l'heure de la box",
+            )),
+            Error::Http(Http::Status(429)) => f.write_str(tr("Twitch asks you to wait a little", "Twitch demande d'attendre un peu")),
+            Error::Http(Http::Status(s @ 500..=599)) => {
+                f.write_str(&tr(format!("Twitch is having a problem right now (error {s})"), format!("Twitch a un problème en ce moment (erreur {s})")))
+            }
+            Error::Http(Http::Status(s)) => {
+                f.write_str(&tr(format!("Twitch refuses the request (error {s})"), format!("Twitch refuse la demande (erreur {s})")))
+            }
+            Error::Http(Http::TooLarge) => f.write_str(tr("Twitch sent an answer that is too big", "Twitch a envoyé une réponse trop grosse")),
+            Error::Answer(_) => f.write_str(tr("Twitch sent an unexpected answer", "Twitch a répondu autre chose que prévu")),
+            Error::Unplayable(why) => f.write_str(why),
         }
     }
 }
@@ -333,7 +344,7 @@ pub fn parse_video(v: &Value) -> Option<Video> {
     }
     Some(Video {
         id,
-        title: or(plain(&s(v, &["title"])), "Sans titre"),
+        title: or(plain(&s(v, &["title"])), tr("Untitled", "Sans titre")),
         game: or(s(v, &["game", "displayName"]), &s(v, &["game", "name"])),
         seconds: n(v, &["lengthSeconds"]),
         views: n(v, &["viewCount"]),
@@ -352,7 +363,7 @@ fn parse_clip(v: &Value, channel: &Channel) -> Option<Clip> {
     }
     Some(Clip {
         slug,
-        title: or(plain(&s(v, &["title"])), "Sans titre"),
+        title: or(plain(&s(v, &["title"])), tr("Untitled", "Sans titre")),
         game: or(s(v, &["game", "displayName"]), &s(v, &["game", "name"])),
         seconds: n(v, &["durationSeconds"]),
         views: n(v, &["viewCount"]),
@@ -447,23 +458,34 @@ fn is_video(id: &str) -> bool {
 pub struct Language {
     /// Twitch's code; none for all of them.
     code: Option<&'static str>,
-    pub label: &'static str,
+    english: &'static str,
+    french: &'static str,
 }
 
 impl Language {
     pub const ALL: [Language; 8] = [
-        Language { code: None, label: "Toutes" },
-        Language { code: Some("FR"), label: "Français" },
-        Language { code: Some("EN"), label: "Anglais" },
-        Language { code: Some("ES"), label: "Espagnol" },
-        Language { code: Some("DE"), label: "Allemand" },
-        Language { code: Some("IT"), label: "Italien" },
-        Language { code: Some("PT"), label: "Portugais" },
-        Language { code: Some("JA"), label: "Japonais" },
+        Language { code: None, english: "All", french: "Toutes" },
+        Language { code: Some("FR"), english: "French", french: "Français" },
+        Language { code: Some("EN"), english: "English", french: "Anglais" },
+        Language { code: Some("ES"), english: "Spanish", french: "Espagnol" },
+        Language { code: Some("DE"), english: "German", french: "Allemand" },
+        Language { code: Some("IT"), english: "Italian", french: "Italien" },
+        Language { code: Some("PT"), english: "Portuguese", french: "Portugais" },
+        Language { code: Some("JA"), english: "Japanese", french: "Japonais" },
     ];
 
-    pub fn from_label(s: &str) -> Option<Language> {
-        Self::ALL.into_iter().find(|l| l.label == s.trim())
+    pub fn label(self) -> &'static str {
+        tr(self.english, self.french)
+    }
+
+    /// What is kept of the choice for the next runs, whatever the box's
+    /// language: the French name, as version 0.1.0 wrote it.
+    pub fn kept(self) -> &'static str {
+        self.french
+    }
+
+    pub fn from_kept(s: &str) -> Option<Language> {
+        Self::ALL.into_iter().find(|l| l.kept() == s.trim())
     }
 
     /// As Twitch's queries take it: a list, or null.
@@ -577,8 +599,8 @@ fn restrictions(token: &str) -> (Option<String>, bool) {
 /// The error for a token Twitch says can't play.
 fn forbidden(reason: String) -> Error {
     Error::Unplayable(match reason.is_empty() {
-        true => "Twitch ne le montre pas ici".into(),
-        false => format!("Twitch ne le montre pas ici ({reason})"),
+        true => tr("Twitch doesn't show it here", "Twitch ne le montre pas ici").into(),
+        false => format!("{} ({reason})", tr("Twitch doesn't show it here", "Twitch ne le montre pas ici")),
     })
 }
 
@@ -819,7 +841,7 @@ impl Twitch {
         let d = self.query(q, json!({ "slug": slug, "playerType": PLAYER_TYPES[0] }))?;
         let clip = &d["clip"];
         if clip.is_null() {
-            return Err(Error::Unplayable("il n'est plus sur Twitch".into()));
+            return Err(Error::Unplayable(tr("it is no longer on Twitch", "il n'est plus sur Twitch").into()));
         }
         let files: Vec<Variant> = clip["videoQualities"]
             .as_array()
@@ -899,7 +921,7 @@ impl Twitch {
         );
         let text = match self.playlist(&master) {
             // What usher says of a channel that isn't live.
-            Err(matte_http::Error::Status(404)) => return Err(Error::Unplayable("ce live est terminé".into())),
+            Err(matte_http::Error::Status(404)) => return Err(Error::Unplayable(tr("this stream has ended", "ce live est terminé").into())),
             r => r,
         };
         Ok(rendition(master, text, quality))
@@ -916,8 +938,10 @@ impl Twitch {
         // Kept for subscribers, some renditions or all of them: all, if
         // Twitch doesn't give the playlist.
         let text = match self.playlist(&master) {
-            Err(matte_http::Error::Status(403)) if for_subscribers => return Err(Error::Unplayable("elle est réservée aux abonnés de la chaîne".into())),
-            Err(matte_http::Error::Status(404)) => return Err(Error::Unplayable("elle n'est plus sur Twitch".into())),
+            Err(matte_http::Error::Status(403)) if for_subscribers => {
+                return Err(Error::Unplayable(tr("it is for the channel's subscribers only", "elle est réservée aux abonnés de la chaîne").into()))
+            }
+            Err(matte_http::Error::Status(404)) => return Err(Error::Unplayable(tr("it is no longer on Twitch", "elle n'est plus sur Twitch").into())),
             r => r,
         };
         Ok(rendition(master, text, quality))
@@ -1192,7 +1216,7 @@ mod tests {
     #[test]
     fn a_live_that_ended_says_so_and_a_playlist_that_fails_is_left_to_the_player() {
         let (base, _) = serve(|path, _, _| if path.starts_with("/usher") { (404, String::new()) } else { (200, TOKEN.into()) });
-        assert_eq!(at(&base).live_url("a", Quality::Auto), Err(Error::Unplayable("ce live est terminé".into())));
+        assert_eq!(at(&base).live_url("a", Quality::Auto), Err(Error::Unplayable("this stream has ended".into())));
         let (base, _) = serve(|path, _, _| if path.starts_with("/usher") { (403, String::new()) } else { (200, TOKEN.into()) });
         assert!(at(&base).live_url("a", Quality::P720).unwrap().contains("/usher/api/channel/hls/a.m3u8?"));
     }
@@ -1240,12 +1264,12 @@ mod tests {
         });
         let t = at(&base);
         for label in ["Toutes", "Français"] {
-            let language = Language::from_label(label).unwrap();
+            let language = Language::from_kept(label).unwrap();
             t.popular(language, 1, 0, 0).unwrap();
             t.game_streams("g", language, 1).unwrap();
         }
         assert_eq!(*bodies.lock().unwrap(), [json!(null), json!(null), json!(["FR"]), json!(["FR"])]);
-        assert_eq!(Language::from_label("Klingon"), None);
+        assert_eq!(Language::from_kept("Klingon"), None);
     }
 
     #[test]
@@ -1282,7 +1306,7 @@ mod tests {
             assert_eq!(t.clip_url("S", quality).unwrap(), format!("https://x/{file}.mp4?sig=s&token=%7B%22a%22%3A1%7D"), "{quality:?}");
         }
         let (base, _) = serve(|_, _, _| (200, r#"{"data":{"clip":null}}"#.into()));
-        assert_eq!(at(&base).clip_url("S", Quality::Auto), Err(Error::Unplayable("il n'est plus sur Twitch".into())));
+        assert_eq!(at(&base).clip_url("S", Quality::Auto), Err(Error::Unplayable("it is no longer on Twitch".into())));
     }
 
     #[test]
@@ -1338,8 +1362,10 @@ mod tests {
     }
 
     #[test]
-    fn errors_are_told_in_french_without_what_the_network_layer_says() {
+    fn errors_are_told_without_what_the_network_layer_says() {
         let e: Error = matte_http::Error::Network("Dns Failed: resolve dns name".into()).into();
+        assert_eq!(e.to_string(), "Twitch isn't answering: check the box's connection");
+        crate::lang::set("fr");
         assert_eq!(e.to_string(), "Twitch ne répond pas : vérifie la connexion de la box");
         assert!(!Error::Answer("service error".into()).to_string().contains("service error"));
     }
@@ -1377,7 +1403,7 @@ mod live_tests {
         let by_address = t.search("https://www.twitch.tv/zerator").expect("search by address");
         assert!(by_address.channels.len() > 1 && by_address.channels.iter().any(|c| c.login == "zerator"));
         if let Some(off) = found.channels.iter().find(|c| c.live.is_none()) {
-            assert_eq!(t.live_url(&off.login, Quality::Auto), Err(Error::Unplayable("ce live est terminé".into())), "{}", off.login);
+            assert_eq!(t.live_url(&off.login, Quality::Auto), Err(Error::Unplayable("this stream has ended".into())), "{}", off.login);
         }
         let page = t.channel_page(&top[0].login).expect("channel page").expect("a channel");
         eprintln!("videos: {:?}", page.videos.iter().take(3).map(|v| (&v.id, v.seconds, &v.published)).collect::<Vec<_>>());

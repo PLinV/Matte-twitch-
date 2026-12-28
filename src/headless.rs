@@ -11,8 +11,10 @@
 //! description too long for their place), `channel-offline`,
 //! `channel-missing` (one Twitch doesn't know), `resume`, `home-failed`,
 //! `failed` or `starting`; `--keys down,right` presses those keys first.
+//! `MATTE_LANGUAGE=fr` draws it in French.
 
-use crate::twitch::{Channel, ChannelPage, Clip, Game, Stream, Video};
+use crate::lang::tr;
+use crate::twitch::{self, Channel, ChannelPage, Clip, Game, Stream, Video};
 use crate::{App, Content, Item, Place, Row, TwitchWindow};
 use slint::platform::software_renderer::{MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType};
 use slint::platform::{Platform, WindowAdapter};
@@ -85,17 +87,19 @@ fn avatar(app: &mut App, url: &str, hue: u8) {
     }
 }
 
-const STREAMS: [(&str, &str, &str, u64); 10] = [
-    ("Lumen", "Speedrun du jeudi : record du monde en vue", "Celeste", 48_200),
-    ("Atelier_Pixel", "On construit une ville entière, jour 12", "Minecraft", 21_340),
-    ("NoctaGames", "Ranked jusqu'au bout de la nuit", "League of Legends", 18_900),
-    ("Cafe_Causerie", "On discute de tout et de rien", "Just Chatting", 12_450),
-    ("Ruban", "Première découverte, sans spoil", "Hollow Knight", 9_870),
-    ("Mistral", "Tournoi entre amis", "Rocket League", 6_120),
-    ("Orbe", "Musique en direct, vos demandes", "Music", 3_405),
-    ("Kestrel", "Course de nuit", "Trackmania", 1_980),
-    ("Sillage", "Chill et découvertes indés", "Just Chatting", 1_204),
-    ("Pavot", "Peinture numérique en direct", "Art", 870),
+/// Their channel, their title in English and in French, their category and
+/// their viewers.
+const STREAMS: [(&str, &str, &str, &str, u64); 10] = [
+    ("Lumen", "Thursday speedrun: world record in sight", "Speedrun du jeudi : record du monde en vue", "Celeste", 48_200),
+    ("Atelier_Pixel", "Building a whole city, day 12", "On construit une ville entière, jour 12", "Minecraft", 21_340),
+    ("NoctaGames", "Ranked all night long", "Ranked jusqu'au bout de la nuit", "League of Legends", 18_900),
+    ("Cafe_Causerie", "Talking about everything and nothing", "On discute de tout et de rien", "Just Chatting", 12_450),
+    ("Ruban", "First playthrough, no spoilers", "Première découverte, sans spoil", "Hollow Knight", 9_870),
+    ("Mistral", "Tournament with friends", "Tournoi entre amis", "Rocket League", 6_120),
+    ("Orbe", "Live music, your requests", "Musique en direct, vos demandes", "Music", 3_405),
+    ("Kestrel", "Night race", "Course de nuit", "Trackmania", 1_980),
+    ("Sillage", "Chill and indie finds", "Chill et découvertes indés", "Just Chatting", 1_204),
+    ("Pavot", "Live digital painting", "Peinture numérique en direct", "Art", 870),
 ];
 
 fn streams(app: &mut App, skip: usize) -> Vec<Stream> {
@@ -105,14 +109,14 @@ fn streams(app: &mut App, skip: usize) -> Vec<Stream> {
         .cycle()
         .skip(skip)
         .take(STREAMS.len())
-        .map(|(i, (n, t, g, v))| {
+        .map(|(i, (n, english, french, g, v))| {
             let (thumbnail, avatar_url) = (format!("demo://thumb/{i}"), format!("demo://avatar/{i}"));
             thumb(app, &thumbnail, i as u8);
             avatar(app, &avatar_url, i as u8 + 3);
             Stream {
                 login: n.to_lowercase(),
                 name: n.to_string(),
-                title: t.to_string(),
+                title: tr(*english, *french).into(),
                 game: g.to_string(),
                 viewers: *v,
                 thumbnail,
@@ -165,7 +169,7 @@ fn channel(app: &mut App, live: bool, long: bool) -> ChannelPage {
             thumb(app, &t, i as u8 + 2);
             Video {
                 id: i.to_string(),
-                title: format!("Speedrun du {} décembre", 17 - i),
+                title: tr(format!("{} December speedrun", 17 - i), format!("Speedrun du {} décembre", 17 - i)),
                 game: "Celeste".into(),
                 seconds: 3600 * 3 + 600 * i as u64,
                 views: 12_000 - 900 * i as u64,
@@ -176,32 +180,45 @@ fn channel(app: &mut App, live: bool, long: bool) -> ChannelPage {
             }
         })
         .collect();
-    let clips = ["Le saut impossible", "Fou rire au pire moment", "Record battu d'un dixième", "Le chat prend la manette"]
-        .iter()
-        .enumerate()
-        .map(|(i, title)| {
-            let t = format!("demo://clip/{i}");
-            thumb(app, &t, i as u8 + 1);
-            Clip {
-                slug: i.to_string(),
-                title: title.to_string(),
-                game: "Celeste".into(),
-                seconds: 28 + 7 * i as u64,
-                views: 8_400 / (i as u64 + 1),
-                created: format!("2026-12-{:02}T21:00:00Z", 16 - i),
-                thumbnail: t,
-                channel: "Lumen".into(),
-                avatar: "demo://avatar/0".into(),
-            }
-        })
-        .collect();
+    let clips = [
+        tr("The impossible jump", "Le saut impossible"),
+        tr("Laughing at the worst moment", "Fou rire au pire moment"),
+        tr("Record beaten by a tenth", "Record battu d'un dixième"),
+        tr("The cat takes the controller", "Le chat prend la manette"),
+    ]
+    .iter()
+    .enumerate()
+    .map(|(i, title)| {
+        let t = format!("demo://clip/{i}");
+        thumb(app, &t, i as u8 + 1);
+        Clip {
+            slug: i.to_string(),
+            title: title.to_string(),
+            game: "Celeste".into(),
+            seconds: 28 + 7 * i as u64,
+            views: 8_400 / (i as u64 + 1),
+            created: format!("2026-12-{:02}T21:00:00Z", 16 - i),
+            thumbnail: t,
+            channel: "Lumen".into(),
+            avatar: "demo://avatar/0".into(),
+        }
+    })
+    .collect();
     let mut stream = streams(app, 0).into_iter().next().filter(|_| live);
-    let mut description = "Des speedruns tous les soirs, des jeux indés le week-end.".to_string();
+    let mut description = tr("Speedruns every evening, indie games at the weekend.", "Des speedruns tous les soirs, des jeux indés le week-end.").to_string();
     if long {
         if let Some(s) = stream.as_mut() {
-            s.title = "100 000 RÉCOLTÉS POUR L'ASSO  JOUR 13 DU MARATHON  50 % DU JEU  DEMAIN ON LE FINIT - Celeste #13".into();
+            s.title = tr(
+                "100,000 RAISED FOR CHARITY  DAY 13 OF THE MARATHON  50% OF THE GAME  WE FINISH IT TOMORROW - Celeste #13",
+                "100 000 RÉCOLTÉS POUR L'ASSO  JOUR 13 DU MARATHON  50 % DU JEU  DEMAIN ON LE FINIT - Celeste #13",
+            )
+            .into();
         }
-        description = "Salut, moi c'est Lumen, je fais des speedruns tous les soirs et des jeux indés le week-end. Viens dire bonjour, on est bien ici, et on parle de tout.".into();
+        description = tr(
+            "Hi, I'm Lumen, I do speedruns every evening and indie games at the weekend. Come and say hello, it's nice here, and we talk about everything.",
+            "Salut, moi c'est Lumen, je fais des speedruns tous les soirs et des jeux indés le week-end. Viens dire bonjour, on est bien ici, et on parle de tout.",
+        )
+        .into();
     }
     ChannelPage {
         channel: Channel {
@@ -243,7 +260,7 @@ pub fn stage(app: &mut App, run: &Run) {
         c
     };
     let asked = app.top().asked;
-    let failed = || Content::Failed("Twitch ne répond pas : vérifie la connexion de la box.".into());
+    let failed = || Content::Failed(crate::sentence(&twitch::Error::Http(matte_http::Error::Network(String::new())).to_string()));
     app.loaded(asked, if run.page == "home-failed" { failed() } else { Content::Home(home) });
     let place = match run.page.as_str() {
         "live" => Some(Place::Live),
@@ -277,25 +294,25 @@ pub fn stage(app: &mut App, run: &Run) {
                 Content::Missing
             }
             Place::Live => Content::Rows(vec![
-                Row { title: "Le top en ce moment".into(), items: lives(streams(app, 0)) },
+                Row { title: tr("Top streams right now", "Le top en ce moment").into(), items: lives(streams(app, 0)) },
                 Row { title: "Just Chatting".into(), items: lives(streams(app, 3)) },
                 Row { title: "League of Legends".into(), items: lives(streams(app, 6)) },
             ]),
             Place::Game { .. } => Content::Rows(vec![
-                Row { title: "Les plus regardés".into(), items: lives(streams(app, 0)) },
-                Row { title: "À découvrir".into(), items: lives(streams(app, 5)) },
+                Row { title: tr("Most watched", "Les plus regardés").into(), items: lives(streams(app, 0)) },
+                Row { title: tr("Worth a look", "À découvrir").into(), items: lives(streams(app, 5)) },
             ]),
             Place::Games => {
                 let g = games(app);
                 Content::Rows(vec![
-                    Row { title: "Les plus regardées".into(), items: g[..9].iter().cloned().map(Item::Game).collect() },
-                    Row { title: "Populaires aussi".into(), items: g[9..].iter().cloned().map(Item::Game).collect() },
+                    Row { title: tr("Most watched", "Les plus regardées").into(), items: g[..9].iter().cloned().map(Item::Game).collect() },
+                    Row { title: tr("Also popular", "Populaires aussi").into(), items: g[9..].iter().cloned().map(Item::Game).collect() },
                 ])
             }
             Place::Resume => {
                 let videos = channel(app, false, false).videos;
                 let begun = ["2", "4", "0"].iter().filter_map(|id| videos.iter().find(|v| v.id == *id).cloned().map(Item::Video)).collect();
-                Content::Rows(vec![Row { title: "Reprendre la lecture".into(), items: begun }])
+                Content::Rows(vec![Row { title: tr("Continue watching", "Reprendre la lecture").into(), items: begun }])
             }
             Place::Search => {
                 let live = channel(app, true, false).channel;
@@ -306,14 +323,14 @@ pub fn stage(app: &mut App, run: &Run) {
                     name: "Lucie_Art".into(),
                     avatar: a,
                     followers: 23_000,
-                    description: "Dessin et peinture.".into(),
+                    description: tr("Drawing and painting.", "Dessin et peinture.").into(),
                     ..Default::default()
                 };
                 let off2 = Channel { login: "lune".into(), name: "Lune".into(), followers: 1_200, ..Default::default() };
                 Content::Rows(vec![
-                    Row { title: "En direct".into(), items: vec![Item::Channel(live)] },
-                    Row { title: "Chaînes".into(), items: vec![Item::Channel(off), Item::Channel(off2)] },
-                    Row { title: "Catégories".into(), items: games(app).into_iter().skip(10).take(3).map(Item::Game).collect() },
+                    Row { title: tr("Live now", "En direct").into(), items: vec![Item::Channel(live)] },
+                    Row { title: tr("Channels", "Chaînes").into(), items: vec![Item::Channel(off), Item::Channel(off2)] },
+                    Row { title: tr("Categories", "Catégories").into(), items: games(app).into_iter().skip(10).take(3).map(Item::Game).collect() },
                 ])
             }
             _ => Content::Channel(channel(app, run.page != "channel-offline", run.page == "channel-long")),
@@ -321,7 +338,7 @@ pub fn stage(app: &mut App, run: &Run) {
         let asked = app.top().asked;
         app.loaded(asked, content);
         if run.page == "starting" {
-            app.starting = Some((0, "Lancement du live de Lumen...".into()));
+            app.starting = Some((0, tr("Starting Lumen's stream...", "Lancement du live de Lumen...").into()));
         }
     }
     for step in run.focus.split(',').filter(|s| !s.is_empty()) {
