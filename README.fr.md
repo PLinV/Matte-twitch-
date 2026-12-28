@@ -58,6 +58,9 @@ défilent en dessous.
 
 Un live dit depuis combien de temps il dure.
 
+L'appli est en français quand la box l'est, en anglais sinon, et suit un changement de langue sans
+être relancée. Les titres et les descriptions des chaînes restent comme elles les ont écrits.
+
 Une page laissée à l'écran se met à jour toutes les deux minutes, et au retour du lecteur ; la
 sélection reste sur la même carte. Si Twitch ne répond pas, la page garde ce qu'elle montrait,
 ou propose de réessayer. Pendant qu'un live ou une vidéo se lance, Retour annule.
@@ -114,7 +117,8 @@ avance ou recule. Quand Twitch tarde à les donner, la vidéo part sans eux.
 | Retour | Page précédente ; annule un lancement ; sur l'accueil, quitte l'appli |
 
 Un lien `twitch:<chaîne>` ou `twitch://channel/<chaîne>` ouvre directement la page de la chaîne,
-et `twitch:video/<numéro>` lance une vidéo.
+et `twitch:video/<numéro>` lance une vidéo. L'appli ouvre aussi les adresses twitch.tv d'une chaîne
+ou d'une vidéo que lui envoie une autre appli.
 
 ## Comment elle parle à Twitch
 
@@ -167,11 +171,9 @@ est sautée, puis le live s'affiche à 30 images/s.
 - Pas de chat : le lecteur de Matte prend tout l'écran, une appli ne peut rien montrer à côté.
 - Pas d'alerte quand une chaîne suivie passe en direct : l'appli ne tourne pas une fois fermée.
 - Les emojis des titres sont enlevés : les polices de Matte n'en ont pas.
-- **Matte change la façon d'ouvrir les applis** (les "intents", sur sa branche principale
-  depuis le 25 décembre 2026, dans aucune version publiée pour l'instant). L'appli est faite
-  pour les versions publiées, jusqu'à la 0.3.1-beta.1 ; pour celle qui aura les intents, il
-  faudra la recompiler avec le nouveau SDK, passer son manifeste en version 2 et publier une
-  icône et une bannière.
+- **Cette version demande un Matte plus récent que la 0.3.1-beta.1** : celui où les applis
+  s'ouvrent par des "intents" (sur sa branche principale depuis le 25 décembre 2026). Un Matte
+  plus ancien refuse de l'installer.
 
 **Ce qui dépend de Twitch**
 
@@ -209,13 +211,17 @@ Jellyfin).
 ```sh
 cargo test
 cargo test -- --ignored --nocapture   # contre le vrai Twitch : chaque requête, les jetons, les qualités
-cargo run -- --headless --page home --shot shots/home.png   # captures, sans box
+MATTE_LANGUAGE=fr cargo run -- --headless --page home --shot shots/home.png   # captures, sans box
 ```
 
 `--page` peut valoir `home`, `home-empty`, `home-failed`, `live`, `games`, `game`, `search`,
 `search-empty`, `channel`, `channel-offline`, `channel-long` (un titre et une description très
 longs), `channel-missing`, `resume`, `failed` ou `starting` ; `--keys down,right` appuie d'abord sur ces
-touches.
+touches. Sans `MATTE_LANGUAGE=fr`, les captures sont en anglais : celles de `docs/screenshots/en`
+servent au README en anglais, et quatre d'entre elles à l'App Store.
+
+Chaque texte est écrit dans les deux langues là où il sert, `tr("Search", "Rechercher")` en Rust
+(`src/lang.rs`) et `Lang.tr(...)` dans `ui/main.slint` : il n'y a pas de fichier de traduction à part.
 
 Pour la box, liée statiquement (voir `docs/apps/oci-publishing.md` dans Matte) :
 
@@ -243,7 +249,7 @@ git push origin v0.1.0
 n'est pas celle de `matte-repo.toml`, que les box refuseraient.
 
 La clé de signature a été créée une fois avec [cosign](https://github.com/sigstore/cosign)
-(`cosign generate-key-pair`). Sa partie publique est dans `keys`, à la fin de `matte-repo.toml` ;
+(`cosign generate-key-pair`). Sa partie publique est dans `keys`, dans `matte-repo.toml` ;
 `cosign.key` et son mot de passe sont dans les secrets `COSIGN_PRIVATE_KEY` et `COSIGN_PASSWORD`
 du dépôt, et ne vont jamais dans git. Pour en changer : ajouter la nouvelle à `keys`, remplacer les
 secrets, puis marquer l'ancienne `revoked = true` si elle a fuité.

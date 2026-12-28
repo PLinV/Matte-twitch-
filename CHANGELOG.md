@@ -2,6 +2,12 @@
 
 Chaque version publiée a sa section ici ; elle devient la note de sa release GitHub.
 
+## [0.2.0]
+
+Pas encore publiée : elle attend le prochain Matte, qu'elle demande.
+
+- L'appli est aussi en anglais. Elle suit la langue de la box.
+
 ## [0.1.0]
 
 La première version.

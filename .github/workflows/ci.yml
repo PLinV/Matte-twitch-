@@ -38,7 +38,9 @@ jobs:
       - name: Screenshots (headless, made-up channels)
         run: |
           for p in home home-empty home-failed live games game search search-empty channel channel-long channel-offline channel-missing resume failed starting; do
-            cargo run --quiet -- --headless --page $p --shot shots/$p.png
+            for l in en fr; do
+              MATTE_LANGUAGE=$l cargo run --quiet -- --headless --page $p --shot shots/$l/$p.png
+            done
           done
       - uses: actions/upload-artifact@v7
         with:

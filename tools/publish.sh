@@ -32,6 +32,7 @@ for ARCH in x86_64 aarch64; do
         --annotation-file "$W/manifest-annotations.json" \
         --config "manifest-$ARCH.json:application/vnd.matte.app.config.v1+json" \
         "payload-$ARCH.tar.zst:application/vnd.matte.app.payload.v1.tar+zstd" \
+        "icon.png:application/vnd.matte.app.icon.v1+png" \
         "banner.png:application/vnd.matte.app.banner.v1+png"
     oras manifest fetch $PLAIN --descriptor "$REPO:$VERSION-$ARCH" > "$W/descriptor.json"
     # The box reads cosign's simple signing, not the bundles that cosign 3

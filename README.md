@@ -4,12 +4,11 @@
 
 **Watch Twitch on a [Matte](https://github.com/RichardDorian/Matte) box: live streams, categories, the channels you follow, their videos and their clips, played with the system's player.**
 
-![The home page: your channels in large circles, the live ones ringed in red, with Resume, Popular streams, Categories and Search below](docs/screenshots/home.png)
+![The home page: your channels in large circles, the live ones ringed in red, with Resume, Popular streams, Categories and Search below](docs/screenshots/en/home.png)
 
 > [!WARNING]
 > Tried against the real Twitch and in Matte's QEMU VM, not on a real box yet.
 > It needs changes to Matte's player that are not in Matte yet (see below).
-> The app is in French only for now; the next version will also be in English.
 > The screenshots are rendered without a box, with made-up channels. See also the
 > [known limitations](#known-limitations).
 
@@ -23,11 +22,11 @@ Store: open it, then **Install**.
 
 | | |
 |---|---|
-| ![Popular streams: the selected stream shown large with its picture, the rows of streams below](docs/screenshots/live.png) | ![The page of a live channel: its stream shown large, Watch live, Follow, its videos](docs/screenshots/channel.png) |
+| ![Popular streams: the selected stream shown large with its picture, the rows of streams below](docs/screenshots/en/live.png) | ![The page of a live channel: its stream shown large, Watch live, Follow, its videos](docs/screenshots/en/channel.png) |
 | Popular streams: the selected stream shown large, one row per category | A channel's page: its stream, Follow, its videos |
-| ![The categories: the cover of the selected category, the rows of covers](docs/screenshots/games.png) | ![One row down: the banner follows the selection](docs/screenshots/live-row.png) |
+| ![The categories: the cover of the selected category, the rows of covers](docs/screenshots/en/games.png) | ![One row down: the banner follows the selection](docs/screenshots/en/live-row.png) |
 | The categories | The banner follows the selection, row after row |
-| ![The Resume page: the selected video shown large with the point where it resumes, and a progress bar on every card](docs/screenshots/resume.png) | ![A category: the Language button above its streams](docs/screenshots/game.png) |
+| ![The Resume page: the selected video shown large with the point where it resumes, and a progress bar on every card](docs/screenshots/en/resume.png) | ![A category: the Language button above its streams](docs/screenshots/en/game.png) |
 | Resume: the videos you started, with their progress | A category, with a choice of language for its streams |
 
 The home page takes after the "Who's watching?" screen of the Jellyfin app: a soft light from
@@ -35,31 +34,31 @@ above, a large title, large circles and pill-shaped buttons. The other pages are
 streaming app: whatever is selected is shown large at the top (its picture as the background, its
 title, its channel, its viewers) and rows of cards scroll below.
 
-With the French name on screen in brackets:
-
 - **The home page**: the channels you follow in large circles (ringed in red when they are live,
-  those first), "Add a channel" ("Ajouter une chaîne"), then buttons: Resume (once a video has been
-  started), Popular streams, Categories, Search. The channels you follow are kept on the box,
-  without a Twitch account. A channel that Twitch no longer knows (renamed, closed) stays there,
-  marked "Not found" ("Introuvable"): its page lets you unfollow it.
-- **Resume** ("Reprendre"): the videos you started, the last one watched first, with a bar showing
-  how far you got. The last ten are also in a row of the same name on Matte's home screen: OK on
-  one starts the video again directly.
-- **Popular streams** ("Lives populaires"): the top streams right now, then one row per category
-  among the most watched.
-- **Categories** ("Catégories"): the most watched games and categories; a category shows its
-  streams, the most watched ones, then those worth a look.
-- **Language** ("Langue", on Popular streams and in a category): all, French, English, Spanish,
-  German, Italian, Portuguese or Japanese. The choice is kept on the box.
-- **Search** ("Rechercher"): a search bar at the top right of every page (up arrow), and a large
-  one on the Search page. OK opens Matte's keyboard; you can look for a channel by its name or its
-  twitch.tv address, or for a category. Live channels come first, unless you typed the exact name
-  of a category.
-- **A channel's page**: Watch live ("Regarder le live"), Follow ("Suivre"), Quality ("Qualité"),
-  its recent videos and its most viewed clips of the month. When it is offline, it announces the
-  next stream if the channel has filled in its schedule.
+  those first), "Add a channel", then buttons: Resume (once a video has been started), Popular
+  streams, Categories, Search. The channels you follow are kept on the box, without a Twitch
+  account. A channel that Twitch no longer knows (renamed, closed) stays there, marked
+  "Not found": its page lets you unfollow it.
+- **Resume**: the videos you started, the last one watched first, with a bar showing how far you
+  got. The last ten are also in a "Resume" row on Matte's home screen: OK on one starts the video
+  again directly.
+- **Popular streams**: the top streams right now, then one row per category among the most watched.
+- **Categories**: the most watched games and categories; a category shows its streams, the most
+  watched ones, then those worth a look.
+- **Language** (on Popular streams and in a category): all, French, English, Spanish, German,
+  Italian, Portuguese or Japanese. The choice is kept on the box.
+- **Search**: a search bar at the top right of every page (up arrow), and a large one on the
+  Search page. OK opens Matte's keyboard; you can look for a channel by its name or its twitch.tv
+  address, or for a category. Live channels come first, unless you typed the exact name of a
+  category.
+- **A channel's page**: Watch live, Follow, Quality, its recent videos and its most viewed clips
+  of the month. When it is offline, it announces the next stream if the channel has filled in its
+  schedule.
 
 A stream says how long it has been live.
+
+The app is in French when the box is, in English otherwise, and follows a change of language
+without being restarted. The channels' titles and descriptions stay as they wrote them.
 
 A page left on screen updates every two minutes, and when you come back from the player; the
 selection stays on the same card. If Twitch doesn't answer, the page keeps what it was showing, or
@@ -117,7 +116,8 @@ Twitch takes too long to provide them, the video starts without them.
 | Back | Previous page; cancels a start; on the home page, quits the app |
 
 A `twitch:<channel>` or `twitch://channel/<channel>` link opens the channel's page directly, and
-`twitch:video/<number>` starts a video.
+`twitch:video/<number>` starts a video. The app also opens the twitch.tv addresses of a channel or
+a video that another app sends it.
 
 ## How it talks to Twitch
 
@@ -169,10 +169,8 @@ Tried in Matte's VM with the latter: the ad is skipped, then the stream plays at
 - No chat: Matte's player takes the whole screen, an app cannot show anything beside it.
 - No alert when a channel you follow goes live: the app doesn't run once it is closed.
 - Emojis are removed from titles: Matte's fonts have none.
-- **Matte is changing the way apps are opened** (the "intents", on its main branch since
-  25 December 2026, in no published version for now). The app is made for the published versions,
-  up to 0.3.1-beta.1; for the one that will have the intents, it will have to be rebuilt with the
-  new SDK, its manifest moved to version 2, and an icon and a banner published.
+- **This version needs a Matte newer than 0.3.1-beta.1**: the one where apps are opened through
+  "intents" (on its main branch since 25 December 2026). An older Matte refuses to install it.
 
 **What depends on Twitch**
 
@@ -214,7 +212,11 @@ cargo run -- --headless --page home --shot shots/home.png   # screenshots, witho
 `--page` can be `home`, `home-empty`, `home-failed`, `live`, `games`, `game`, `search`,
 `search-empty`, `channel`, `channel-offline`, `channel-long` (a very long title and description),
 `channel-missing`, `resume`, `failed` or `starting`; `--keys down,right` presses those buttons
-first.
+first. The screenshots are in English, or in French with `MATTE_LANGUAGE=fr`. The App Store shows
+four of those in `docs/screenshots/en`.
+
+Every text is written in both languages where it is used, `tr("Search", "Rechercher")` in Rust
+(`src/lang.rs`) and `Lang.tr(...)` in `ui/main.slint`: there is no separate translation file.
 
 For the box, statically linked (see `docs/apps/oci-publishing.md` in Matte):
 
