@@ -4,7 +4,7 @@
 #
 # Secrets: COSIGN_PRIVATE_KEY and COSIGN_PASSWORD, from `cosign
 # generate-key-pair`; the public half goes in matte-repo.toml (README.md,
-# "La publier").
+# "Publishing it").
 name: Release
 
 on:
